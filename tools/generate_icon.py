@@ -1,44 +1,55 @@
 from __future__ import annotations
 
-import platform
-import shutil
-import subprocess
+import sys
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui
 
+RAPIDPY_ROOT = Path(__file__).resolve().parents[2]
+if str(RAPIDPY_ROOT) not in sys.path:
+    sys.path.insert(0, str(RAPIDPY_ROOT))
 
-def draw_icon(output_png: Path, output_ico: Path) -> None:
-    size = 1024
-    tile_color = QtGui.QColor("#CBB15C")
+from rapidpy_common.app_icon import TileStyle, generate_icon_files, generate_icns, run_icon_cli
+
+TILE = TileStyle(start_color="#CBB15C", end_color="#CBB15C")
+FILL_RATIO = 0.76
+SMALL_FILL_RATIO = 0.81
+
+
+def draw_glyph(painter: QtGui.QPainter, size: float, stroke_scale: float) -> None:
     ring_color = QtGui.QColor("#E4A83C")
-    image = QtGui.QImage(size, size, QtGui.QImage.Format_ARGB32)
-    image.fill(QtCore.Qt.transparent)
-
-    painter = QtGui.QPainter(image)
-    painter.setRenderHint(QtGui.QPainter.Antialiasing)
-
-    painter.setPen(QtCore.Qt.NoPen)
-    painter.setBrush(tile_color)
-    painter.drawRoundedRect(QtCore.QRectF(0, 0, size, size), 256, 256)
-
-    panel_rect = QtCore.QRectF(190, 208, 644, 612)
+    panel_rect = QtCore.QRectF(140, 152, 744, 720)
+    painter.setPen(QtCore.Qt.PenStyle.NoPen)
     painter.setBrush(QtGui.QColor("#050505"))
-    painter.drawRoundedRect(panel_rect, 74, 74)
+    painter.drawRoundedRect(panel_rect, 88, 88)
 
-    inner_rect = panel_rect.adjusted(28, 28, -28, -28)
+    border = 28.0 * min(1.12, 0.90 + 0.10 * stroke_scale)
+    inner_rect = panel_rect.adjusted(border, border, -border, -border)
     panel_gradient = QtGui.QLinearGradient(inner_rect.topLeft(), inner_rect.bottomRight())
     panel_gradient.setColorAt(0.0, QtGui.QColor("#fbf6eb"))
     panel_gradient.setColorAt(1.0, QtGui.QColor("#e7ddd0"))
     painter.setBrush(panel_gradient)
-    painter.drawRoundedRect(inner_rect, 50, 50)
+    painter.drawRoundedRect(inner_rect, 60, 60)
 
-    plot_rect = inner_rect.adjusted(54, 86, -54, -64)
-    painter.setPen(QtGui.QPen(QtGui.QColor("#1b1b1d"), 14, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
-    painter.drawLine(QtCore.QPointF(plot_rect.left(), plot_rect.bottom()), QtCore.QPointF(plot_rect.right(), plot_rect.bottom()))
-    painter.drawLine(QtCore.QPointF(plot_rect.left(), plot_rect.bottom()), QtCore.QPointF(plot_rect.left(), plot_rect.top()))
+    plot_rect = inner_rect.adjusted(60, 96, -60, -72)
+    painter.setPen(
+        QtGui.QPen(
+            QtGui.QColor("#1b1b1d"),
+            16.0 * stroke_scale,
+            QtCore.Qt.PenStyle.SolidLine,
+            QtCore.Qt.PenCapStyle.RoundCap,
+        )
+    )
+    painter.drawLine(
+        QtCore.QPointF(plot_rect.left(), plot_rect.bottom()),
+        QtCore.QPointF(plot_rect.right(), plot_rect.bottom()),
+    )
+    painter.drawLine(
+        QtCore.QPointF(plot_rect.left(), plot_rect.bottom()),
+        QtCore.QPointF(plot_rect.left(), plot_rect.top()),
+    )
 
-    grid_pen = QtGui.QPen(QtGui.QColor(80, 86, 95, 60), 6)
+    grid_pen = QtGui.QPen(QtGui.QColor(80, 86, 95, 64), 7.0 * min(1.25, stroke_scale))
     painter.setPen(grid_pen)
     for frac in (0.25, 0.5, 0.75):
         x = plot_rect.left() + plot_rect.width() * frac
@@ -58,87 +69,79 @@ def draw_icon(output_png: Path, output_ico: Path) -> None:
     path.moveTo(points[0])
     for point in points[1:]:
         path.lineTo(point)
-    painter.setPen(QtGui.QPen(QtGui.QColor("#7A0219"), 20, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
+    painter.setPen(
+        QtGui.QPen(
+            QtGui.QColor("#7A0219"),
+            24.0 * stroke_scale,
+            QtCore.Qt.PenStyle.SolidLine,
+            QtCore.Qt.PenCapStyle.RoundCap,
+            QtCore.Qt.PenJoinStyle.RoundJoin,
+        )
+    )
     painter.drawPath(path)
 
     filled_brush = QtGui.QBrush(QtGui.QColor("#7A0219"))
-    open_pen = QtGui.QPen(QtGui.QColor("#5b6570"), 12)
+    open_pen = QtGui.QPen(QtGui.QColor("#5b6570"), 14.0 * stroke_scale)
+    pt_scale = min(1.22, 0.85 + 0.15 * stroke_scale)
     for index, point in enumerate(points):
         if index in (1, 3, 5):
             painter.setPen(open_pen)
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.drawEllipse(point, 20, 20)
+            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(point, 23 * pt_scale, 23 * pt_scale)
         else:
             painter.setPen(QtGui.QPen(QtGui.QColor("#7A0219"), 4))
             painter.setBrush(filled_brush)
-            painter.drawEllipse(point, 16, 16)
+            painter.drawEllipse(point, 19 * pt_scale, 19 * pt_scale)
 
-    net_center = QtCore.QPointF(inner_rect.right() - 128, inner_rect.top() + 130)
-    painter.setPen(QtGui.QPen(QtGui.QColor("#5b6570"), 10))
-    painter.setBrush(QtCore.Qt.NoBrush)
-    painter.drawEllipse(net_center, 92, 92)
-    painter.drawLine(QtCore.QPointF(net_center.x() - 92, net_center.y()), QtCore.QPointF(net_center.x() + 92, net_center.y()))
-    painter.drawLine(QtCore.QPointF(net_center.x(), net_center.y() - 92), QtCore.QPointF(net_center.x(), net_center.y() + 92))
+    net_center = QtCore.QPointF(inner_rect.right() - 148, inner_rect.top() + 150)
+    net_r = 106.0
+    painter.setPen(QtGui.QPen(QtGui.QColor("#5b6570"), 12.0 * stroke_scale))
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    painter.drawEllipse(net_center, net_r, net_r)
+    painter.drawLine(
+        QtCore.QPointF(net_center.x() - net_r, net_center.y()),
+        QtCore.QPointF(net_center.x() + net_r, net_center.y()),
+    )
+    painter.drawLine(
+        QtCore.QPointF(net_center.x(), net_center.y() - net_r),
+        QtCore.QPointF(net_center.x(), net_center.y() + net_r),
+    )
     painter.setBrush(QtGui.QBrush(QtGui.QColor("#111111")))
     painter.setPen(QtGui.QPen(QtGui.QColor("#111111"), 4))
-    painter.drawEllipse(QtCore.QPointF(net_center.x() - 26, net_center.y() + 18), 14, 14)
-    painter.setBrush(QtCore.Qt.NoBrush)
-    painter.setPen(QtGui.QPen(QtGui.QColor("#111111"), 8))
-    painter.drawEllipse(QtCore.QPointF(net_center.x() + 34, net_center.y() - 28), 16, 16)
+    painter.drawEllipse(QtCore.QPointF(net_center.x() - 30, net_center.y() + 20), 16 * pt_scale, 16 * pt_scale)
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    painter.setPen(QtGui.QPen(QtGui.QColor("#111111"), 10.0 * stroke_scale))
+    painter.drawEllipse(QtCore.QPointF(net_center.x() + 40, net_center.y() - 32), 18 * pt_scale, 18 * pt_scale)
 
     highlight = points[2]
-    painter.setPen(QtGui.QPen(ring_color, 14))
-    painter.setBrush(QtCore.Qt.NoBrush)
-    painter.drawEllipse(highlight, 28, 28)
-
-    painter.end()
-
-    output_png.parent.mkdir(parents=True, exist_ok=True)
-    image.save(str(output_png))
-    image.save(str(output_ico))
+    painter.setPen(QtGui.QPen(ring_color, 16.0 * stroke_scale))
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    painter.drawEllipse(highlight, 33 * pt_scale, 33 * pt_scale)
 
 
-def generate_icns(output_png: Path, output_icns: Path) -> bool:
-    if platform.system() != "Darwin":
-        return False
-
-    iconutil = subprocess.run(["which", "iconutil"], capture_output=True, text=True)
-    sips = subprocess.run(["which", "sips"], capture_output=True, text=True)
-    if iconutil.returncode != 0 or sips.returncode != 0:
-        return False
-
-    iconset_dir = output_icns.parent / "data_viewer.iconset"
-    if iconset_dir.exists():
-        shutil.rmtree(iconset_dir)
-    iconset_dir.mkdir(parents=True, exist_ok=True)
-
-    for size in (16, 32, 64, 128, 256, 512):
-        subprocess.run(["sips", "-z", str(size), str(size), str(output_png), "--out", str(iconset_dir / f"icon_{size}x{size}.png")], check=True)
-        subprocess.run(["sips", "-z", str(size * 2), str(size * 2), str(output_png), "--out", str(iconset_dir / f"icon_{size}x{size}@2x.png")], check=True)
-
-    subprocess.run(["iconutil", "-c", "icns", str(iconset_dir), "-o", str(output_icns)], check=True)
-    shutil.rmtree(iconset_dir, ignore_errors=True)
-    return output_icns.exists()
+def draw_icon(output_png: Path, output_ico: Path) -> None:
+    generate_icon_files(
+        output_png=output_png,
+        output_ico=output_ico,
+        tile=TILE,
+        glyph_drawer=draw_glyph,
+        fill_ratio=FILL_RATIO,
+        small_fill_ratio=SMALL_FILL_RATIO,
+    )
 
 
 def main() -> int:
-    app = QtGui.QGuiApplication([])
     root = Path(__file__).resolve().parent.parent
-    output_png = root / "assets" / "data_viewer_icon.png"
-    output_ico = root / "assets" / "data_viewer_icon.ico"
-    output_icns = root / "assets" / "data_viewer_icon.icns"
-
-    draw_icon(output_png, output_ico)
-    generated_icns = generate_icns(output_png, output_icns)
-
-    print(f"Generated {output_png}")
-    print(f"Generated {output_ico}")
-    if generated_icns:
-        print(f"Generated {output_icns}")
-    else:
-        print("Skipped .icns generation (non-macOS or missing iconutil/sips).")
-    app.quit()
-    return 0
+    return run_icon_cli(
+        output_png=root / "assets" / "data_viewer_icon.png",
+        output_ico=root / "assets" / "data_viewer_icon.ico",
+        output_icns=root / "assets" / "data_viewer_icon.icns",
+        iconset_name="data_viewer",
+        tile=TILE,
+        glyph_drawer=draw_glyph,
+        fill_ratio=FILL_RATIO,
+        small_fill_ratio=SMALL_FILL_RATIO,
+    )
 
 
 if __name__ == "__main__":
