@@ -33,11 +33,411 @@ from data_viewer.data_loading import (
     load_cit_specimen, load_input, load_magic_directory, watch_paths_for_dataset,
 )
 from rapidpy_common.flow_layout import FlowLayout
-from rapidpy_common.ui import apply_liquid_glass_theme, apply_window_bounds_guard, set_app_icon
+from rapidpy_common.glass import (
+    GLASS,
+    apply_glass_shadow,
+    apply_glassmorphism_theme,
+    install_glass_shell,
+)
+from rapidpy_common.ui import apply_window_bounds_guard, load_app_icon, set_app_icon
 from rapidpy_common.resources import asset_directory
 
 FitBounds = tuple[tuple[str, int] | None, tuple[str, int] | None]
 _COMPACT_VIEW_WIDTH = 850
+_PLOT_BG = "#FFFDF9"
+_PLOT_AXIS = "#5F5154"
+_PLOT_INK = GLASS.ink
+_PLOT_ZERO_PEN = "#DDD0CE"
+_ICON_NAME = "data_viewer_icon.png"
+
+
+def _viewer_assets_dir() -> Path:
+    return asset_directory(
+        "data_viewer_assets",
+        Path(__file__).resolve().parent.parent / "assets",
+    )
+
+
+def _style_viewer_plot(
+    plot_widget,
+    *,
+    x_label: str | None = None,
+    y_label: str | None = None,
+    compact_labels: bool = False,
+) -> None:
+    plot_widget.setBackground(_PLOT_BG)
+    item = plot_widget.getPlotItem()
+    axis_pen = pg.mkPen(_PLOT_AXIS, width=1)
+    text_pen = pg.mkPen(_PLOT_INK)
+    label_style = {"color": _PLOT_INK, "font-size": "9pt" if compact_labels else "9.5pt"}
+    for name in ("left", "bottom", "right", "top"):
+        axis = item.getAxis(name)
+        axis.setPen(axis_pen)
+        axis.setTextPen(text_pen)
+    if x_label is not None:
+        item.setLabel("bottom", x_label, **label_style)
+    if y_label is not None:
+        item.setLabel("left", y_label, **label_style)
+    item.showGrid(x=True, y=True, alpha=0.14)
+
+
+DATA_VIEWER_GLASS_QSS = f"""
+QMainWindow#dataViewerWindow {{
+    background: #F4EBE6;
+    color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QMenuBar {{
+    background: rgba(255, 252, 250, 0.92);
+    border-bottom: 1px solid rgba(122, 2, 25, 0.14);
+    color: {GLASS.ink};
+    padding: 2px 6px;
+}}
+QMainWindow#dataViewerWindow QMenuBar::item {{
+    background: transparent;
+    padding: 4px 9px;
+    border-radius: 6px;
+    color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QMenuBar::item:selected {{
+    background: rgba(122, 2, 25, 0.10);
+    color: {GLASS.maroon_dark};
+}}
+QMainWindow#dataViewerWindow QStatusBar {{
+    background: rgba(255, 252, 250, 0.92);
+    border-top: 1px solid rgba(122, 2, 25, 0.14);
+    color: {GLASS.muted};
+    font-size: 11px;
+}}
+QMainWindow#dataViewerWindow QStatusBar::item {{
+    border: none;
+}}
+QMainWindow#dataViewerWindow QLabel#statusBarMeta {{
+    background: transparent;
+    color: {GLASS.maroon_dark};
+    font-size: 11px;
+    font-weight: 620;
+    padding: 0 6px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop,
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QWidget {{
+    background: transparent;
+    color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QScrollArea,
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QScrollArea > QWidget,
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QScrollArea > QWidget > QWidget {{
+    background: transparent;
+    border: none;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#glassHeader {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.92), stop:1 rgba(255, 250, 248, 0.78));
+    border: 1px solid rgba(122, 2, 25, 0.18);
+    border-radius: 15px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#glassHeaderTitle {{
+    color: {GLASS.maroon_dark};
+    font-size: 18px;
+    font-weight: 780;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#glassHeaderSubtitle {{
+    color: {GLASS.muted};
+    font-size: 11px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#glassHeaderBadge {{
+    color: #fff9eb;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 {GLASS.maroon}, stop:1 {GLASS.maroon_dark});
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 11px;
+    padding: 4px 10px;
+    font-size: 10.5px;
+    font-weight: 720;
+    letter-spacing: 0.6px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#brandMark {{
+    background: transparent;
+    border: none;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#statusChip {{
+    background: rgba(242, 236, 237, 0.92);
+    border: 1px solid rgba(73, 59, 62, 0.24);
+    border-radius: 11px;
+    padding: 4px 11px;
+    color: #493b3e;
+    font-size: 11px;
+    font-weight: 700;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#statusChip[status="ready"] {{
+    color: #14532d;
+    background: rgba(220, 252, 231, 0.92);
+    border-color: rgba(21, 128, 61, 0.42);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#statusChip[status="active"] {{
+    color: #713f12;
+    background: rgba(254, 249, 195, 0.94);
+    border-color: rgba(202, 138, 4, 0.48);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#statusChip[status="warning"] {{
+    color: #7c2d12;
+    background: rgba(255, 237, 213, 0.94);
+    border-color: rgba(180, 83, 9, 0.48);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#statusChip[status="error"] {{
+    color: #7f1d1d;
+    background: rgba(254, 226, 226, 0.94);
+    border-color: rgba(185, 28, 28, 0.50);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#viewerToolbar {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.88), stop:1 rgba(255, 250, 247, 0.74));
+    border: 1px solid rgba(122, 2, 25, 0.16);
+    border-radius: 13px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#viewerCard,
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#card {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.88), stop:1 rgba(255, 251, 249, 0.74));
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    border-bottom-color: rgba(122, 2, 25, 0.15);
+    border-radius: 14px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#liveHeroCard {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.94), stop:1 rgba(255, 249, 246, 0.82));
+    border: 1px solid rgba(122, 2, 25, 0.20);
+    border-left: 4px solid {GLASS.maroon};
+    border-radius: 14px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#plotContainer {{
+    background: {_PLOT_BG};
+    border: 1px solid rgba(122, 2, 25, 0.15);
+    border-radius: 10px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#sectionTitle {{
+    color: {GLASS.maroon_dark};
+    font-size: 12.5px;
+    font-weight: 760;
+    letter-spacing: 0.2px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#cardNote {{
+    color: {GLASS.muted};
+    font-size: 11px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#fieldLabel {{
+    color: #4a3b3e;
+    font-size: 11px;
+    font-weight: 640;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#metaBadge {{
+    background: rgba(122, 2, 25, 0.08);
+    border: 1px solid rgba(122, 2, 25, 0.18);
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: {GLASS.maroon_dark};
+    font-size: 10.5px;
+    font-weight: 700;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#sourceTitle {{
+    color: {GLASS.ink};
+    font-size: 11.5px;
+    font-weight: 620;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#metaDetail {{
+    color: {GLASS.muted};
+    font-size: 11px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#fitReadout {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.98), stop:1 rgba(253, 248, 244, 0.92));
+    border: 1px solid rgba(122, 2, 25, 0.18);
+    border-left: 3px solid {GLASS.teal};
+    border-top-left-radius: 4px;
+    border-bottom-left-radius: 4px;
+    border-top-right-radius: 9px;
+    border-bottom-right-radius: 9px;
+    padding: 7px 9px;
+    color: {GLASS.ink};
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11px;
+    font-weight: 640;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#suggestionTitle {{
+    background: rgba(253, 181, 21, 0.22);
+    border: 1px solid rgba(180, 120, 10, 0.35);
+    border-left: 3px solid {GLASS.maroon};
+    border-radius: 8px;
+    padding: 6px 9px;
+    color: {GLASS.maroon_dark};
+    font-size: 12px;
+    font-weight: 720;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#watchPill {{
+    background: rgba(242, 236, 237, 0.88);
+    border: 1px solid rgba(73, 59, 62, 0.22);
+    border-radius: 9px;
+    padding: 3px 9px;
+    color: #5b4c50;
+    font-size: 11px;
+    font-weight: 640;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#watchPill[state="watching"] {{
+    background: rgba(254, 249, 195, 0.90);
+    border-color: rgba(202, 138, 4, 0.45);
+    color: #713f12;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#watchPill[state="reloaded"] {{
+    background: rgba(220, 252, 231, 0.90);
+    border-color: rgba(21, 128, 61, 0.40);
+    color: #14532d;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#watchPill[state="error"] {{
+    background: rgba(254, 226, 226, 0.92);
+    border-color: rgba(185, 28, 28, 0.45);
+    color: #7f1d1d;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton {{
+    min-height: 20px;
+    padding: 4px 12px;
+    border-radius: 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: {GLASS.ink};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.96), stop:1 rgba(250, 244, 241, 0.84));
+    border: 1px solid rgba(122, 2, 25, 0.26);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton:hover {{
+    background: #ffffff;
+    border-color: rgba(122, 2, 25, 0.50);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton:pressed {{
+    background: rgba(242, 228, 224, 0.96);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton:focus {{
+    border: 2px solid {GLASS.maroon};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton#accent {{
+    color: #fff9eb;
+    font-weight: 700;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 {GLASS.maroon}, stop:1 {GLASS.maroon_dark});
+    border: 1px solid rgba(76, 0, 16, 0.80);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton#accent:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #940422, stop:1 #5d0013);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton#accent:focus {{
+    border: 2px solid {GLASS.gold};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton#secondaryTint {{
+    color: {GLASS.maroon_dark};
+    background: rgba(253, 181, 21, 0.26);
+    border: 1px solid rgba(180, 120, 10, 0.50);
+    font-weight: 660;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QPushButton#secondaryTint:hover {{
+    background: rgba(253, 181, 21, 0.40);
+    border-color: rgba(140, 88, 6, 0.65);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QComboBox {{
+    min-height: 20px;
+    padding: 3px 32px 3px 9px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(122, 2, 25, 0.24);
+    color: {GLASS.ink};
+    font-size: 11.5px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QComboBox:focus {{
+    border: 2px solid {GLASS.maroon};
+    background: #ffffff;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
+    margin: 2px;
+    border: none;
+    border-radius: 7px;
+    background: rgba(122, 2, 25, 0.10);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QComboBox::drop-down:hover {{
+    background: rgba(122, 2, 25, 0.20);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QCheckBox {{
+    spacing: 6px;
+    color: {GLASS.ink};
+    font-size: 11.5px;
+    font-weight: 560;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QCheckBox::indicator {{
+    width: 15px;
+    height: 15px;
+    background: #ffffff;
+    border: 1px solid rgba(122, 2, 25, 0.45);
+    border-radius: 4px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QCheckBox::indicator:checked {{
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.55, fx:0.5, fy:0.5,
+        stop:0 #FFFDF9, stop:0.38 #FFFDF9, stop:0.46 {GLASS.maroon}, stop:1 {GLASS.maroon_dark});
+    border: 1px solid {GLASS.maroon_dark};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QListWidget {{
+    background: {_PLOT_BG};
+    border: 1px solid rgba(122, 2, 25, 0.16);
+    border-radius: 10px;
+    padding: 4px;
+    outline: none;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QListWidget::item {{
+    padding: 5px 8px;
+    border-radius: 6px;
+    color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QListWidget::item:hover {{
+    background: rgba(122, 2, 25, 0.07);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QListWidget::item:selected {{
+    background: rgba(122, 2, 25, 0.14);
+    color: {GLASS.maroon_dark};
+    font-weight: 700;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QTextBrowser {{
+    background: {_PLOT_BG};
+    border: 1px solid rgba(122, 2, 25, 0.15);
+    border-radius: 10px;
+    padding: 6px 8px;
+    color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QTableWidget {{
+    background: {_PLOT_BG};
+    alternate-background-color: #FAF3EE;
+    border: 1px solid rgba(122, 2, 25, 0.15);
+    border-radius: 10px;
+    gridline-color: rgba(122, 2, 25, 0.08);
+    selection-background-color: rgba(253, 181, 21, 0.32);
+    selection-color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QHeaderView::section {{
+    background: #F5ECE9;
+    color: {GLASS.maroon_dark};
+    padding: 6px 8px;
+    border: none;
+    border-right: 1px solid rgba(122, 2, 25, 0.09);
+    border-bottom: 1px solid rgba(122, 2, 25, 0.20);
+    font-weight: 700;
+    font-size: 11px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QSplitter::handle {{
+    background: transparent;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QSplitter::handle:hover {{
+    background: rgba(122, 2, 25, 0.18);
+    border-radius: 3px;
+}}
+"""
 
 
 # ── Demo data ────────────────────────────────────────────────────────────────
@@ -131,7 +531,8 @@ class StereonetWidget(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(160, 160)
+        self.setMinimumSize(150, 150)
+        self.setAccessibleName("Equal-area stereonet plot")
         self._specimen: ViewerSpecimen | None = None
         self._coordinate_system = "specimen"
         self._scale_by_csd = False
@@ -155,98 +556,149 @@ class StereonetWidget(QtWidgets.QWidget):
     def paintEvent(self, _e: QtGui.QPaintEvent) -> None:
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        r = min(w, h) / 2.0 - 16
-        cx, cy = w / 2.0, h / 2.0
+        w, h = float(self.width()), float(self.height())
 
-        # Background circle
-        p.setPen(QtGui.QPen(QtGui.QColor("#c9d0d7"), 1.5))
-        p.setBrush(QtGui.QBrush(QtGui.QColor("#ffffff")))
+        # Warm-white plot surface matching other cards
+        frame_rect = QtCore.QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
+        p.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25, 38), 1.0))
+        p.setBrush(QtGui.QBrush(QtGui.QColor(_PLOT_BG)))
+        p.drawRoundedRect(frame_rect, 10.0, 10.0)
+
+        top_pad = 20.0
+        bottom_pad = 28.0
+        side_pad = 22.0
+        avail_w = max(40.0, w - 2.0 * side_pad)
+        avail_h = max(40.0, h - top_pad - bottom_pad)
+        r = min(avail_w, avail_h) / 2.0
+        cx = w / 2.0
+        cy = top_pad + avail_h / 2.0
+
+        # Primitive circle
+        p.setPen(QtGui.QPen(QtGui.QColor("#BFB0B3"), 1.5))
+        p.setBrush(QtGui.QBrush(QtGui.QColor("#FFFFFF")))
         p.drawEllipse(QtCore.QPointF(cx, cy), r, r)
 
-        # Grid lines and cardinal ticks
-        p.setPen(QtGui.QPen(QtGui.QColor("#e2e8f0"), 1))
+        # Concentric 30° and 60° equal-area inclination rings
+        ring_pen = QtGui.QPen(QtGui.QColor("#EDE3E0"), 1.0, QtCore.Qt.DotLine)
+        p.setPen(ring_pen)
+        p.setBrush(QtCore.Qt.NoBrush)
+        for inc_ring in (30.0, 60.0):
+            rr = r * math.sqrt(2.0) * math.sin((math.pi / 2.0 - math.radians(inc_ring)) / 2.0)
+            p.drawEllipse(QtCore.QPointF(cx, cy), rr, rr)
+
+        # Crosshair & cardinal ticks
+        p.setPen(QtGui.QPen(QtGui.QColor("#E3D7D4"), 1.0))
         p.drawLine(QtCore.QPointF(cx - r, cy), QtCore.QPointF(cx + r, cy))
         p.drawLine(QtCore.QPointF(cx, cy - r), QtCore.QPointF(cx, cy + r))
+        p.setPen(QtGui.QPen(QtGui.QColor("#C8B9BC"), 1.0))
         for ang in range(0, 360, 30):
             rad = math.radians(ang)
+            tick = 7.0 if ang % 90 == 0 else 4.5
             p.drawLine(
-                QtCore.QPointF(cx + (r - 8) * math.sin(rad), cy - (r - 8) * math.cos(rad)),
+                QtCore.QPointF(cx + (r - tick) * math.sin(rad), cy - (r - tick) * math.cos(rad)),
                 QtCore.QPointF(cx + r * math.sin(rad), cy - r * math.cos(rad)),
             )
 
-        # Cardinal labels
+        # Cardinal labels centered cleanly outside the circle
         font = p.font()
         font.setPointSize(8)
         font.setBold(True)
         p.setFont(font)
-        p.setPen(QtGui.QPen(QtGui.QColor("#6b7280")))
-        p.drawText(QtCore.QPointF(cx - 4, cy - r - 6), "N")
-        p.drawText(QtCore.QPointF(cx + r + 6, cy + 4), "E")
-        p.drawText(QtCore.QPointF(cx - 4, cy + r + 14), "S")
-        p.drawText(QtCore.QPointF(cx - r - 14, cy + 4), "W")
+        p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS)))
+        fm = QtGui.QFontMetricsF(font)
+        p.drawText(QtCore.QRectF(cx - 12, cy - r - fm.height() - 2, 24, fm.height()),
+                   QtCore.Qt.AlignHCenter | QtCore.Qt.AlignBottom, "N")
+        p.drawText(QtCore.QRectF(cx + r + 5, cy - fm.height() / 2, 18, fm.height()),
+                   QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, "E")
+        p.drawText(QtCore.QRectF(cx - 12, cy + r + 2, 24, fm.height()),
+                   QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop, "S")
+        p.drawText(QtCore.QRectF(cx - r - 23, cy - fm.height() / 2, 18, fm.height()),
+                   QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, "W")
 
-        if not self._specimen or not self._specimen.steps:
-            p.end()
-            return
+        if self._specimen and self._specimen.steps:
+            points = []
+            steps = self._specimen.steps
 
-        # Plot path line
-        points = []
-        steps = self._specimen.steps
+            for step in steps:
+                vector = vector_for_step(step, self._coordinate_system)
+                inc, dec = _cart_to_inc_dec(vector)
+                x, y = _equal_area(inc, dec)
+                px = cx + x * r
+                py = cy - y * r
+                pt = QtCore.QPointF(px, py)
+                points.append((pt, step, inc >= 0))
 
-        for step in steps:
-            vector = vector_for_step(step, self._coordinate_system)
-            inc, dec = _cart_to_inc_dec(vector)
-            x, y = _equal_area(inc, dec)
-            px = cx + x * r
-            py = cy - y * r
-            pt = QtCore.QPointF(px, py)
+                if self._show_csd and np.any(vector):
+                    p.setBrush(QtCore.Qt.NoBrush)
+                    for lower, arc in stereonet_csd_arcs(dec, inc, step.error_angle):
+                        pen = QtGui.QPen(QtGui.QColor(122, 2, 25, 165), 1.2,
+                                        QtCore.Qt.SolidLine if lower else QtCore.Qt.DashLine)
+                        p.setPen(pen)
+                        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(cx + ax * r, cy - ay * r) for ax, ay in arc]))
 
-            points.append((pt, step, inc >= 0))
+            # Connecting path
+            pen_path = QtGui.QPen(QtGui.QColor(122, 2, 25, 110), 1.2, QtCore.Qt.DashLine)
+            p.setPen(pen_path)
+            for (start, _, start_lower), (end, _, end_lower) in zip(points, points[1:]):
+                if start_lower == end_lower:
+                    p.drawLine(start, end)
 
-            if self._show_csd and np.any(vector):
-                p.setBrush(QtCore.Qt.NoBrush)
-                for lower, arc in stereonet_csd_arcs(dec, inc, step.error_angle):
-                    pen = QtGui.QPen(QtGui.QColor(122, 2, 25, 170), 1.2,
-                                    QtCore.Qt.SolidLine if lower else QtCore.Qt.DashLine)
-                    p.setPen(pen)
-                    p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(cx + x * r, cy - y * r) for x, y in arc]))
+            # Points: filled maroon = lower hemisphere, white-filled maroon outline = upper
+            p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.6))
+            filled = QtGui.QBrush(QtGui.QColor(GLASS.maroon))
+            hollow = QtGui.QBrush(QtGui.QColor("#FFFFFF"))
+            for pt, step, lower in points:
+                p.setBrush(filled if lower else hollow)
+                dot_r = _dot_radius(step.error_angle, self._scale_by_csd)
+                p.drawEllipse(pt, dot_r, dot_r)
 
-        # Draw connecting path
-        pen_path = QtGui.QPen(QtGui.QColor(122, 2, 25, 100), 1, QtCore.Qt.DashLine)
-        p.setPen(pen_path)
-        for (start, _, start_lower), (end, _, end_lower) in zip(points, points[1:]):
-            if start_lower == end_lower:
-                p.drawLine(start, end)
+            label_font = p.font()
+            label_font.setPointSize(7)
+            label_font.setBold(True)
+            p.setFont(label_font)
+            lfm = QtGui.QFontMetricsF(label_font)
+            for idx_pos, index in enumerate(_step_label_indices(len(points), self._label_mode)):
+                pt, step, _ = points[index]
+                text = step.demag_label
+                tw = lfm.horizontalAdvance(text) + 6.0
+                th = lfm.height() + 1.0
+                # Offset labels from their markers.
+                vx = pt.x() - cx
+                vy = pt.y() - cy
+                if vx >= 0:
+                    dx = -tw - 9.0
+                else:
+                    dx = 9.0
+                dy = -th - 4.0 if idx_pos == 0 else 6.0
+                if abs(vy) > r * 0.72 and vy < 0 and idx_pos == 0:
+                    dy = -th * 0.5
+                rect = QtCore.QRectF(pt.x() + dx, pt.y() + dy, tw, th)
+                p.setPen(QtCore.Qt.NoPen)
+                p.setBrush(QtGui.QBrush(QtGui.QColor(255, 253, 249, 220)))
+                p.drawRoundedRect(rect, 3.0, 3.0)
+                p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon_dark)))
+                p.drawText(rect, QtCore.Qt.AlignCenter, text)
 
-        # Lower hemisphere: filled circles
-        p.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25), 1.5))
-        filled = QtGui.QBrush(QtGui.QColor(122, 2, 25))
-        for pt, step, lower in points:
-            p.setBrush(filled if lower else QtGui.QBrush(QtCore.Qt.NoBrush))
-            dot_r = _dot_radius(step.error_angle, self._scale_by_csd)
-            p.drawEllipse(pt, dot_r, dot_r)
+        # Clean legend anchored cleanly in bottom strip outside the circle
+        legend_font = p.font()
+        legend_font.setPointSizeF(7.5)
+        legend_font.setBold(False)
+        p.setFont(legend_font)
+        ly = h - 11.0
+        p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.4))
+        p.setBrush(QtGui.QBrush(QtGui.QColor(GLASS.maroon)))
+        p.drawEllipse(QtCore.QPointF(16.0, ly), 4.0, 4.0)
+        p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS)))
+        p.drawText(QtCore.QPointF(24.0, ly + 3.5), "Lower hemi")
 
-        label_font = p.font()
-        label_font.setPointSize(7)
-        label_font.setBold(False)
-        p.setFont(label_font)
-        p.setPen(QtGui.QPen(QtGui.QColor("#4b5563")))
-        for index in _step_label_indices(len(points), self._label_mode):
-            pt, step, _ = points[index]
-            p.drawText(pt + QtCore.QPointF(8, -4), step.demag_label)
-
-        # Legend
-        font3 = p.font()
-        font3.setPointSize(8)
-        p.setFont(font3)
-        p.setPen(QtGui.QPen(QtGui.QColor("#6b7280")))
-        p.setBrush(QtGui.QBrush(QtGui.QColor(122, 2, 25)))
-        p.drawEllipse(QtCore.QPointF(cx - r + 10, cy + r - 18), 5, 5)
-        p.drawText(QtCore.QPointF(cx - r + 20, cy + r - 14), "Lower hemi")
-        p.setBrush(QtCore.Qt.NoBrush)
-        p.drawEllipse(QtCore.QPointF(cx - r + 10, cy + r - 4), 5, 5)
-        p.drawText(QtCore.QPointF(cx - r + 20, cy + r), "Upper hemi")
+        upper_text = "Upper hemi"
+        ufm = QtGui.QFontMetricsF(legend_font)
+        ux = w - ufm.horizontalAdvance(upper_text) - 12.0
+        p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.4))
+        p.setBrush(QtGui.QBrush(QtGui.QColor("#FFFFFF")))
+        p.drawEllipse(QtCore.QPointF(ux - 9.0, ly), 4.0, 4.0)
+        p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS)))
+        p.drawText(QtCore.QPointF(ux, ly + 3.5), upper_text)
 
         p.end()
 
@@ -257,6 +709,7 @@ class ZijderveldWidget(QtWidgets.QWidget):
         super().__init__(parent)
         vl = QtWidgets.QVBoxLayout(self)
         vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(6)
         self._specimen: ViewerSpecimen | None = None
         self._coordinate_system = "specimen"
         self._scale_by_csd = False
@@ -268,49 +721,69 @@ class ZijderveldWidget(QtWidgets.QWidget):
         if _HAS_PG:
             pg.setConfigOptions(antialias=True, background="#ffffff", foreground="#1f2937")
             controls = QtWidgets.QHBoxLayout()
+            controls.setContentsMargins(0, 0, 0, 0)
+            controls.setSpacing(8)
+            proj_lbl = QtWidgets.QLabel("Projection")
+            proj_lbl.setObjectName("fieldLabel")
             self._projection = QtWidgets.QComboBox()
             self._projection.setAccessibleName("Zijderveld projection")
             self._projection.addItem("N–S projection", "ns")
             self._projection.addItem("E–W projection", "ew")
             self._projection.setToolTip("N–S has east to the right. E–W has north to the right.")
             self._projection.currentIndexChanged.connect(self._update_plot)
+            controls.addWidget(proj_lbl)
             controls.addWidget(self._projection)
             controls.addStretch()
+            hint_lbl = QtWidgets.QLabel("Scroll to zoom · Drag to pan")
+            hint_lbl.setObjectName("cardNote")
+            controls.addWidget(hint_lbl)
             vl.addLayout(controls)
+
+            plot_frame = QtWidgets.QFrame()
+            plot_frame.setObjectName("plotContainer")
+            plot_layout = QtWidgets.QVBoxLayout(plot_frame)
+            plot_layout.setContentsMargins(4, 4, 4, 4)
             self._plot = pg.PlotWidget()
+            self._plot.setAccessibleName("Zijderveld orthogonal projection plot")
             self._plot.setAspectLocked(True)
-            self._plot.showGrid(x=True, y=True, alpha=0.14)
-            self._plot.getAxis("bottom").setLabel("East →")
-            self._plot.getAxis("left").setLabel("North / Up ↑")
-            self._plot.addLegend(offset=(10, 10))
+            _style_viewer_plot(self._plot, x_label="East →", y_label="North / Up ↑")
+            legend = self._plot.addLegend(offset=(10, 10), brush=pg.mkBrush(255, 253, 249, 225), pen=pg.mkPen(122, 2, 25, 45))
+            legend.setLabelTextColor(_PLOT_INK)
             self._plot.setMenuEnabled(False)
 
+            zero_pen = pg.mkPen(_PLOT_ZERO_PEN, width=1.0)
+            self._plot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=zero_pen), ignoreBounds=True)
+            self._plot.addItem(pg.InfiniteLine(pos=0, angle=90, pen=zero_pen), ignoreBounds=True)
+
             self._horiz_line = self._plot.plot(
-                [], [], pen=pg.mkPen("#111111", width=1.5),
+                [], [], pen=pg.mkPen(GLASS.ink, width=1.6),
                 name="Horizontal",
             )
             self._horiz_pts = self._plot.plot(
                 [], [], pen=None,
                 symbol="o", symbolSize=9,
-                symbolBrush=pg.mkBrush("#111111"),
-                symbolPen=pg.mkPen("#111111", width=1.6),
+                symbolBrush=pg.mkBrush(GLASS.ink),
+                symbolPen=pg.mkPen(GLASS.ink, width=1.5),
             )
             self._vert_line = self._plot.plot(
-                [], [], pen=pg.mkPen("#5c6470", width=1.5, style=QtCore.Qt.DashLine),
+                [], [], pen=pg.mkPen(_PLOT_AXIS, width=1.5, style=QtCore.Qt.DashLine),
                 name="Vertical",
             )
             self._vert_pts = self._plot.plot(
                 [], [], pen=None,
                 symbol="o", symbolSize=9,
-                symbolBrush=pg.mkBrush(None),
-                symbolPen=pg.mkPen("#5c6470", width=1.8),
+                symbolBrush=pg.mkBrush(_PLOT_BG),
+                symbolPen=pg.mkPen(_PLOT_AXIS, width=1.8),
             )
-            self._fit_line = self._plot.plot([], [], pen=pg.mkPen("#0c7a6b", width=2, style=QtCore.Qt.DashLine), name="PCA fit")
-            vl.addWidget(self._plot)
+            self._fit_line = self._plot.plot(
+                [], [], pen=pg.mkPen(GLASS.teal, width=2.2, style=QtCore.Qt.DashLine), name="PCA fit"
+            )
+            plot_layout.addWidget(self._plot)
+            vl.addWidget(plot_frame, 1)
         else:
             lbl = QtWidgets.QLabel("pyqtgraph not installed\npip install pyqtgraph")
             lbl.setAlignment(QtCore.Qt.AlignCenter)
-            lbl.setStyleSheet("color: #9a8885; font-size: 13px;")
+            lbl.setStyleSheet("color: #6F6265; font-size: 13px;")
             vl.addWidget(lbl)
 
     def set_specimen(
@@ -337,8 +810,8 @@ class ZijderveldWidget(QtWidgets.QWidget):
             return
         projection = self._projection.currentData()
         east_west = projection == "ew"
-        self._plot.getAxis("bottom").setLabel("North →" if east_west else "East →")
-        self._plot.getAxis("left").setLabel("West / Up ↑" if east_west else "North / Up ↑")
+        self._plot.getAxis("bottom").setLabel("North →" if east_west else "East →", color=_PLOT_INK)
+        self._plot.getAxis("left").setLabel("West / Up ↑" if east_west else "North / Up ↑", color=_PLOT_INK)
         for item in self._label_items:
             self._plot.removeItem(item)
         self._label_items.clear()
@@ -373,15 +846,34 @@ class ZijderveldWidget(QtWidgets.QWidget):
             self._fit_line.setData([start[0], end[0]], [start[1], end[1]])
 
         steps = self._specimen.steps
-        midpoint_x = (min(abscissa) + max(abscissa)) / 2 if abscissa else 0
+        x_span = (max(abscissa) - min(abscissa)) if len(abscissa) > 1 else 1.0
+        y_vals = horizontal + vertical
+        y_span = (max(y_vals) - min(y_vals)) if len(y_vals) > 1 else 1.0
+        pad_x = max(x_span, 1e-12) * 0.03
+        pad_y = max(y_span, 1e-12) * 0.03
+        midpoint_x = (min(abscissa) + max(abscissa)) / 2 if abscissa else 0.0
         for index in _step_label_indices(len(steps), self._label_mode):
-            side = int(abscissa[index] > midpoint_x)
-            projections = [(horizontal[index], (side, 1))]
+            right_of_mid = abscissa[index] > midpoint_x
+            is_last = index == len(steps) - 1 and len(steps) > 1
+            if is_last:
+                # Offset final demag label cleanly to the right of the origin cluster
+                projections = [(abscissa[index] + pad_x, horizontal[index] + pad_y * 0.4, (0.0, 0.5))]
+            else:
+                side_x = -pad_x if right_of_mid else pad_x
+                anchor_x = 1.0 if right_of_mid else 0.0
+                projections = [(abscissa[index] + side_x, horizontal[index] + pad_y * 0.4, (anchor_x, 0.85))]
             if self._label_mode == "all" and vertical[index] != horizontal[index]:
-                projections.append((vertical[index], (side, 0)))
-            for ordinate, anchor in projections:
-                label = pg.TextItem(text=steps[index].demag_label, color="#5b544f", anchor=anchor)
-                label.setPos(abscissa[index], ordinate)
+                side_x = -pad_x if right_of_mid else pad_x
+                anchor_x = 1.0 if right_of_mid else 0.0
+                projections.append((abscissa[index] + side_x, vertical[index] - pad_y * 0.4, (anchor_x, 0.15)))
+            for px, py, anchor in projections:
+                label = pg.TextItem(
+                    text=steps[index].demag_label,
+                    color=GLASS.maroon_dark,
+                    anchor=anchor,
+                    fill=pg.mkBrush(255, 253, 249, 215),
+                )
+                label.setPos(px, py)
                 self._plot.addItem(label, ignoreBounds=True)
                 self._label_items.append(label)
 
@@ -390,6 +882,7 @@ class Vector3DWidget(QtWidgets.QWidget):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(320, 320)
+        self.setAccessibleName("3D demagnetization vector plot")
         self._specimen: ViewerSpecimen | None = None
         self._coordinate_system = "specimen"
         self._fit_steps: list[MeasurementStep] = []
@@ -440,16 +933,17 @@ class Vector3DWidget(QtWidgets.QWidget):
     def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        p.fillRect(self.rect(), QtGui.QColor("#ffffff"))
-        margin = 26
+        frame_rect = QtCore.QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
+        p.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25, 38), 1.0))
+        p.setBrush(QtGui.QBrush(QtGui.QColor(_PLOT_BG)))
+        p.drawRoundedRect(frame_rect, 10.0, 10.0)
+
+        margin = 30
         center = QtCore.QPointF(self.width() / 2, self.height() / 2)
         radius = max(60.0, min(self.width(), self.height()) / 2 - margin)
 
-        p.setPen(QtGui.QPen(QtGui.QColor("#d9dde3"), 1))
-        p.drawRoundedRect(self.rect().adjusted(8, 8, -8, -8), 12, 12)
-
         if not self._specimen or not self._specimen.steps:
-            p.setPen(QtGui.QColor("#6b7280"))
+            p.setPen(QtGui.QColor(_PLOT_AXIS))
             p.drawText(self.rect(), QtCore.Qt.AlignCenter, "No specimen loaded")
             p.end()
             return
@@ -465,15 +959,17 @@ class Vector3DWidget(QtWidgets.QWidget):
         }
         rotated_axes = {name: self._project(vec * (radius / scale), scale, center) for name, vec in axes.items()}
 
-        axis_pen = QtGui.QPen(QtGui.QColor("#bbb4ac"), 1.2)
+        axis_pen = QtGui.QPen(QtGui.QColor("#BFB0B3"), 1.2)
         p.setPen(axis_pen)
         for name, endpoint in rotated_axes.items():
             p.drawLine(center, endpoint)
+            p.setPen(QtGui.QColor(_PLOT_AXIS))
             p.drawText(endpoint + QtCore.QPointF(6, -4), name)
+            p.setPen(axis_pen)
 
         points = [self._project(vector, scale, center) for vector in vectors]
 
-        path_pen = QtGui.QPen(QtGui.QColor("#111111"), 1.6)
+        path_pen = QtGui.QPen(QtGui.QColor(GLASS.ink), 1.7)
         p.setPen(path_pen)
         for index in range(1, len(points)):
             p.drawLine(points[index - 1], points[index])
@@ -485,27 +981,27 @@ class Vector3DWidget(QtWidgets.QWidget):
         )
         if segment is not None:
             p1, p2 = (self._project(point, scale, center) for point in segment)
-            p.setPen(QtGui.QPen(QtGui.QColor("#0c7a6b"), 2, QtCore.Qt.DashLine))
+            p.setPen(QtGui.QPen(QtGui.QColor(GLASS.teal), 2.2, QtCore.Qt.DashLine))
             p.drawLine(p1, p2)
 
         for index, point in enumerate(points):
             step = self._specimen.steps[index]
             radius_px = _dot_radius(step.error_angle, self._scale_by_csd)
             if index in (0, len(points) - 1):
-                p.setPen(QtGui.QPen(QtGui.QColor("#111111"), 1.4))
-                p.setBrush(QtGui.QBrush(QtGui.QColor("#111111")))
+                p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.5))
+                p.setBrush(QtGui.QBrush(QtGui.QColor(GLASS.maroon)))
                 p.drawEllipse(point, radius_px, radius_px)
             else:
-                p.setPen(QtGui.QPen(QtGui.QColor("#5c6470"), 1.2))
-                p.setBrush(QtGui.QBrush(QtGui.QColor(255, 255, 255, 180)))
+                p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS), 1.3))
+                p.setBrush(QtGui.QBrush(QtGui.QColor(255, 253, 249, 230)))
                 p.drawEllipse(point, radius_px, radius_px)
 
-        p.setPen(QtGui.QColor("#111111"))
+        p.setPen(QtGui.QColor(GLASS.maroon_dark))
         for index in _step_label_indices(len(points), self._label_mode):
             p.drawText(points[index] + QtCore.QPointF(8, -6), self._specimen.steps[index].demag_label)
 
-        p.setPen(QtGui.QColor("#6b7280"))
-        p.drawText(self.rect().adjusted(16, 12, -16, -12), QtCore.Qt.AlignTop | QtCore.Qt.AlignRight, "Drag to rotate")
+        p.setPen(QtGui.QColor(_PLOT_AXIS))
+        p.drawText(self.rect().adjusted(14, 10, -14, -10), QtCore.Qt.AlignTop | QtCore.Qt.AlignRight, "Drag to rotate")
         p.end()
 
     def _project(self, vector: np.ndarray, scale: float, center: QtCore.QPointF) -> QtCore.QPointF:
@@ -536,19 +1032,24 @@ class IntensityWidget(QtWidgets.QWidget):
 
         if _HAS_PG:
             pg.setConfigOptions(antialias=True, background="#ffffff", foreground="#1f2937")
+            plot_frame = QtWidgets.QFrame()
+            plot_frame.setObjectName("plotContainer")
+            plot_layout = QtWidgets.QVBoxLayout(plot_frame)
+            plot_layout.setContentsMargins(4, 4, 4, 4)
             self._plot = pg.PlotWidget()
-            self._plot.showGrid(x=True, y=True, alpha=0.14)
-            self._plot.getAxis("bottom").setLabel("Step #")
-            self._plot.getAxis("left").setLabel("Recorded magnitude")
+            self._plot.setMinimumHeight(140)
+            self._plot.setAccessibleName("Intensity decay plot")
+            _style_viewer_plot(self._plot, x_label="Step #", y_label="Recorded magnitude", compact_labels=True)
             self._plot.setMenuEnabled(False)
             self._curve = self._plot.plot(
                 [], [],
-                pen=pg.mkPen("#7A0219", width=2),
-                symbol="o", symbolSize=8,
-                symbolBrush=pg.mkBrush("#7A0219"),
-                symbolPen=pg.mkPen("#7A0219"),
+                pen=pg.mkPen(GLASS.maroon, width=2.2),
+                symbol="o", symbolSize=7,
+                symbolBrush=pg.mkBrush(GLASS.maroon),
+                symbolPen=pg.mkPen("#FFFDF9", width=1.2),
             )
-            vl.addWidget(self._plot)
+            plot_layout.addWidget(self._plot)
+            vl.addWidget(plot_frame, 1)
         else:
             lbl = QtWidgets.QLabel("pyqtgraph not installed")
             lbl.setAlignment(QtCore.Qt.AlignCenter)
@@ -557,7 +1058,10 @@ class IntensityWidget(QtWidgets.QWidget):
     def set_specimen(self, specimen: ViewerSpecimen | None, first_step: int = 0) -> None:
         if not _HAS_PG:
             return
-        self._plot.getAxis("left").setLabel(specimen.magnitude_label if specimen else "Recorded magnitude")
+        self._plot.getAxis("left").setLabel(
+            specimen.magnitude_label if specimen else "Recorded magnitude",
+            **{"color": _PLOT_INK, "font-size": "8pt"},
+        )
         if not specimen:
             self._curve.setData([], [])
             return
@@ -573,24 +1077,37 @@ class SusceptibilityWidget(QtWidgets.QWidget):
         super().__init__()
         self._specimen: ViewerSpecimen | None = None
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        axis_row = QtWidgets.QHBoxLayout()
+        axis_row.setContentsMargins(0, 0, 0, 0)
+        axis_row.setSpacing(8)
+        axis_lbl = QtWidgets.QLabel("Horizontal axis")
+        axis_lbl.setObjectName("fieldLabel")
         self._axis = QtWidgets.QComboBox()
         self._axis.setAccessibleName("Susceptibility horizontal axis")
         self._axis.setToolTip("Choose measurement order, AF levels as stored in the RMG, or treatment temperature.")
         self._axis.currentIndexChanged.connect(self._refresh)
-        layout.addWidget(self._axis)
+        axis_row.addWidget(axis_lbl)
+        axis_row.addWidget(self._axis)
+        axis_row.addStretch()
+        layout.addLayout(axis_row)
         if _HAS_PG:
-            self._plot = pg.PlotWidget(background="#ffffff")
+            plot_frame = QtWidgets.QFrame()
+            plot_frame.setObjectName("plotContainer")
+            plot_layout = QtWidgets.QVBoxLayout(plot_frame)
+            plot_layout.setContentsMargins(4, 4, 4, 4)
+            self._plot = pg.PlotWidget(background=_PLOT_BG)
             self._plot.setAccessibleName("RMG moment susceptibility plot")
-            self._plot.showGrid(x=True, y=True, alpha=0.14)
-            self._plot.setLabel("left", "Moment susceptibility (emu/Oe)")
+            _style_viewer_plot(self._plot, y_label="Moment susceptibility (emu/Oe)")
             self._plot.setMenuEnabled(False)
             self._dots = pg.ScatterPlotItem(
-                size=8, brush=pg.mkBrush("#7A0219"), pen=pg.mkPen("#7A0219"),
+                size=8, brush=pg.mkBrush(GLASS.maroon), pen=pg.mkPen(GLASS.maroon),
                 hoverable=True, tip=self._reading_tip,
             )
             self._plot.addItem(self._dots)
-            layout.addWidget(self._plot, 1)
+            plot_layout.addWidget(self._plot)
+            layout.addWidget(plot_frame, 1)
         else:
             self._table = QtWidgets.QTableWidget(0, 3)
             self._table.setAccessibleName("RMG moment susceptibility readings")
@@ -653,22 +1170,35 @@ class PaleointensityWidget(QtWidgets.QWidget):
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
         self._summary = QtWidgets.QLabel("Load an IZZI specimen to view the Arai-style plot.")
+        self._summary.setObjectName("cardNote")
         self._summary.setWordWrap(True)
-        self._summary.setStyleSheet("color: #5b544f; padding: 6px 10px;")
         layout.addWidget(self._summary)
 
         if _HAS_PG:
             pg.setConfigOptions(antialias=True, background="#ffffff", foreground="#1f2937")
+            plot_frame = QtWidgets.QFrame()
+            plot_frame.setObjectName("plotContainer")
+            plot_layout = QtWidgets.QVBoxLayout(plot_frame)
+            plot_layout.setContentsMargins(4, 4, 4, 4)
             self._plot = pg.PlotWidget()
-            self._plot.showGrid(x=True, y=True, alpha=0.14)
-            self._plot.getAxis("bottom").setLabel("pTRM gained / NRM")
-            self._plot.getAxis("left").setLabel("NRM remaining / NRM")
+            self._plot.setAccessibleName("Paleointensity Arai plot")
+            _style_viewer_plot(self._plot, x_label="pTRM gained / NRM", y_label="NRM remaining / NRM")
             self._plot.setMenuEnabled(False)
-            self._zf_curve = self._plot.plot([], [], pen=pg.mkPen("#111111", width=1.6), symbol="o", symbolBrush=pg.mkBrush("#111111"), symbolPen=pg.mkPen("#111111"), name="ZF/IF path")
-            self._ptrm_curve = self._plot.plot([], [], pen=None, symbol="t", symbolSize=10, symbolBrush=pg.mkBrush("#0c7a6b"), symbolPen=pg.mkPen("#0c7a6b"), name="pTRM checks")
-            self._fit_line = self._plot.plot([], [], pen=pg.mkPen("#7A0219", width=2, style=QtCore.Qt.DashLine), name="Linear fit")
-            layout.addWidget(self._plot, 1)
+            self._zf_curve = self._plot.plot(
+                [], [], pen=pg.mkPen(GLASS.ink, width=1.6), symbol="o",
+                symbolBrush=pg.mkBrush(GLASS.ink), symbolPen=pg.mkPen(GLASS.ink), name="ZF/IF path",
+            )
+            self._ptrm_curve = self._plot.plot(
+                [], [], pen=None, symbol="t", symbolSize=10,
+                symbolBrush=pg.mkBrush(GLASS.teal), symbolPen=pg.mkPen(GLASS.teal), name="pTRM checks",
+            )
+            self._fit_line = self._plot.plot(
+                [], [], pen=pg.mkPen(GLASS.maroon, width=2, style=QtCore.Qt.DashLine), name="Linear fit",
+            )
+            plot_layout.addWidget(self._plot)
+            layout.addWidget(plot_frame, 1)
         else:
             self._plot = None
             label = QtWidgets.QLabel("pyqtgraph not installed")
@@ -712,6 +1242,7 @@ class PaleointensityWidget(QtWidgets.QWidget):
 class DataTableWidget(QtWidgets.QTableWidget):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(0, 8)
+        self.setAccessibleName("Measurement table")
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.verticalHeader().setVisible(False)
@@ -724,11 +1255,7 @@ class DataTableWidget(QtWidgets.QTableWidget):
         self.horizontalHeader().setStretchLastSection(False)
         self.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
         self.horizontalHeader().setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-        self.verticalHeader().setDefaultSectionSize(26)
-        self.setStyleSheet(
-            "QTableWidget { alternate-background-color: #f7f8fa; selection-background-color: rgba(122,2,25,0.10); selection-color: #1f2937; }"
-            "QHeaderView::section { background: #f3f4f6; color: #374151; padding: 6px 8px; border: 0; border-bottom: 1px solid #d9dde3; font-weight: 600; }"
-        )
+        self.verticalHeader().setDefaultSectionSize(25)
         self._numeric_font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
         self._numeric_font.setPointSize(max(9, self._numeric_font.pointSize()))
         self._apply_headers("specimen")
@@ -736,7 +1263,15 @@ class DataTableWidget(QtWidgets.QTableWidget):
     def _apply_headers(self, coordinate_system: str, specimen: ViewerSpecimen | None = None) -> None:
         vector_headers = _vector_headers_for_coordinate_system(coordinate_system)
         magnitude = specimen.magnitude_label if specimen else "Recorded magnitude"
-        self.setHorizontalHeaderLabels(["Step", *vector_headers, "Inc (°)", "Dec (°)", magnitude, "CSD (°)"])
+        labels = ["Step", *vector_headers, "Inc (°)", "Dec (°)", magnitude, "CSD (°)"]
+        self.setHorizontalHeaderLabels(labels)
+        for col in range(len(labels)):
+            header_item = self.horizontalHeaderItem(col)
+            if header_item is not None:
+                header_item.setTextAlignment(
+                    QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
+                    if col > 0 else QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter
+                )
 
     def set_specimen(self, specimen: ViewerSpecimen | None, coordinate_system: str) -> None:
         self.setRowCount(0)
@@ -785,10 +1320,12 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
+        self.setObjectName("dataViewerWindow")
         self.setWindowTitle("RapidPy DataViewer — RAPID")
         self.resize(1380, 860)
         self._compact_layout = False
-        self._wide_split_sizes = ([290, 980], [640, 430])
+        self._resizing_layout = False
+        self._wide_split_sizes = ([295, 985], [640, 420])
         self._dataset: ViewerDataset | None = None
         self._current_specimen: ViewerSpecimen | None = None
         self._recent_step_count = 0
@@ -810,71 +1347,104 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         root = _ReviewContent()
         vl = QtWidgets.QVBoxLayout(root)
         vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(0)
+        vl.setSpacing(10)
 
         self._toolbar = self._build_toolbar()
         vl.addWidget(self._toolbar)
 
         main_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         main_split.setChildrenCollapsible(False)
+        main_split.setHandleWidth(8)
         self._main_split = main_split
 
         left_panel = QtWidgets.QFrame()
         self._summary_panel = left_panel
         left_panel.setMaximumWidth(340)
         left_layout = QtWidgets.QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(12, 12, 12, 12)
+        left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(10)
 
         source_card = QtWidgets.QFrame()
-        source_card.setObjectName("viewerCard")
+        source_card.setObjectName("card")
+        apply_glass_shadow(source_card, blur=24, offset_y=6, alpha=26)
         source_layout = QtWidgets.QVBoxLayout(source_card)
-        source_layout.setContentsMargins(12, 12, 12, 12)
+        source_layout.setContentsMargins(12, 10, 12, 12)
         source_layout.setSpacing(6)
-        source_layout.addWidget(_section_label("Dataset Summary"))
+        source_hdr = QtWidgets.QHBoxLayout()
+        source_hdr.setContentsMargins(0, 0, 0, 0)
+        source_hdr.setSpacing(6)
+        source_hdr.addWidget(_section_label("Dataset Summary"))
+        source_hdr.addStretch()
+        self._experiment_badge = QtWidgets.QLabel("AF")
+        self._experiment_badge.setObjectName("metaBadge")
+        source_hdr.addWidget(self._experiment_badge)
+        source_layout.addLayout(source_hdr)
         self._source_lbl = QtWidgets.QLabel("Demo dataset")
+        self._source_lbl.setObjectName("sourceTitle")
         self._source_lbl.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._experiment_lbl = QtWidgets.QLabel("Experiment type: AF")
+        self._experiment_lbl.setObjectName("metaDetail")
         self._step_count_lbl = QtWidgets.QLabel("Steps: 0")
+        self._step_count_lbl.setObjectName("metaDetail")
         self._fit_summary = QtWidgets.QLabel("Fit summary will appear here once a specimen is loaded.")
+        self._fit_summary.setObjectName("fitReadout")
+        self._fit_summary.setAccessibleName("PCA fit summary")
         for widget in (self._source_lbl, self._experiment_lbl, self._step_count_lbl, self._fit_summary):
             widget.setWordWrap(True)
-            widget.setStyleSheet("color: #5b544f;")
             source_layout.addWidget(widget)
         left_layout.addWidget(source_card)
 
         specimen_card = QtWidgets.QFrame()
-        specimen_card.setObjectName("viewerCard")
+        specimen_card.setObjectName("card")
+        apply_glass_shadow(specimen_card, blur=24, offset_y=6, alpha=26)
         specimen_layout = QtWidgets.QVBoxLayout(specimen_card)
-        specimen_layout.setContentsMargins(12, 12, 12, 12)
+        specimen_layout.setContentsMargins(12, 10, 12, 12)
         specimen_layout.setSpacing(6)
-        specimen_layout.addWidget(_section_label("Specimens"))
+        specimen_hdr = QtWidgets.QHBoxLayout()
+        specimen_hdr.setContentsMargins(0, 0, 0, 0)
+        specimen_hdr.setSpacing(6)
+        specimen_hdr.addWidget(_section_label("Specimens"))
+        specimen_hdr.addStretch()
+        self._specimen_count_badge = QtWidgets.QLabel("0")
+        self._specimen_count_badge.setObjectName("metaBadge")
+        specimen_hdr.addWidget(self._specimen_count_badge)
+        specimen_layout.addLayout(specimen_hdr)
         self._specimen_list = QtWidgets.QListWidget()
+        self._specimen_list.setMinimumHeight(56)
+        self._specimen_list.setAccessibleName("Specimen list")
         self._specimen_list.currentRowChanged.connect(self._change_specimen)
         specimen_layout.addWidget(self._specimen_list, 1)
         left_layout.addWidget(specimen_card, 1)
 
         suggestion_card = QtWidgets.QFrame()
-        suggestion_card.setObjectName("viewerCard")
+        suggestion_card.setObjectName("card")
+        apply_glass_shadow(suggestion_card, blur=24, offset_y=6, alpha=26)
         suggestion_layout = QtWidgets.QVBoxLayout(suggestion_card)
-        suggestion_layout.setContentsMargins(12, 12, 12, 12)
-        suggestion_layout.setSpacing(8)
+        suggestion_layout.setContentsMargins(12, 10, 12, 12)
+        suggestion_layout.setSpacing(6)
         suggestion_layout.addWidget(_section_label("Next-Step Hint"))
         self._suggestion_title = QtWidgets.QLabel("No suggestion yet")
+        self._suggestion_title.setObjectName("suggestionTitle")
         self._suggestion_title.setWordWrap(True)
-        self._suggestion_title.setStyleSheet("font-size: 13px; font-weight: 700; color: #7A0219;")
         self._suggestion_text = QtWidgets.QTextBrowser()
+        self._suggestion_text.setAccessibleName("Next-step interpretation guidance")
         self._suggestion_text.setOpenExternalLinks(True)
-        self._suggestion_text.setStyleSheet("QTextBrowser { background: #ffffff; border: 1px solid #d9dde3; color: #374151; }")
+        self._suggestion_text.document().setDefaultStyleSheet(
+            f"body {{ color: {GLASS.ink}; font-size: 11px; }} "
+            f"b {{ color: {GLASS.maroon_dark}; }} "
+            "p { margin: 0 0 5px 0; } "
+            "ul { margin: 2px 0 0 0; padding-left: 16px; } "
+            "li { margin-bottom: 2px; }"
+        )
         suggestion_layout.addWidget(self._suggestion_title)
         suggestion_layout.addWidget(self._suggestion_text, 1)
-        left_layout.addWidget(suggestion_card, 1)
+        left_layout.addWidget(suggestion_card, 3)
 
         main_split.addWidget(left_panel)
 
         right_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         right_split.setChildrenCollapsible(False)
-        right_split.setHandleWidth(6)
+        right_split.setHandleWidth(8)
         self._right_split = right_split
 
         self._directional_stack = QtWidgets.QStackedWidget()
@@ -885,46 +1455,54 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._susceptibility_widget = SusceptibilityWidget()
         self._directional_stack.addWidget(self._susceptibility_widget)
 
-        stereo_wrap = QtWidgets.QWidget()
-        sl = QtWidgets.QVBoxLayout(stereo_wrap)
-        sl.setContentsMargins(0, 0, 0, 0)
         self._stereo = StereonetWidget()
-        show_csd = QtWidgets.QCheckBox("CSD contours")
-        show_csd.setToolTip("Show recorded circular standard deviation. Solid is lower hemisphere, dashed is upper.")
-        show_csd.toggled.connect(self._stereo.set_show_csd)
-        sl.addWidget(show_csd, 0, QtCore.Qt.AlignLeft)
-        sl.addWidget(self._stereo, 1)
+        self._show_csd = QtWidgets.QCheckBox("CSD contours")
+        self._show_csd.setAccessibleName("Show stereonet CSD contours")
+        self._show_csd.setToolTip("Show recorded circular standard deviation. Solid is lower hemisphere, dashed is upper.")
+        self._show_csd.toggled.connect(self._stereo.set_show_csd)
 
         self._int_widget = IntensityWidget()
         self._pint_widget = PaleointensityWidget()
 
         plots_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         plots_split.setChildrenCollapsible(False)
-        plots_split.setHandleWidth(6)
-        plots_split.addWidget(_panel_card("Specimen Plot", self._directional_stack))
+        plots_split.setHandleWidth(8)
+        plots_split.addWidget(
+            _panel_card("Specimen Plot", self._directional_stack, object_name="liveHeroCard")
+        )
         self._plots_split = plots_split
 
         secondary_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         secondary_split.setChildrenCollapsible(False)
-        secondary_split.setHandleWidth(6)
-        secondary_split.addWidget(_panel_card("Equal-Area Stereonet", stereo_wrap))
+        secondary_split.setHandleWidth(8)
+        secondary_split.addWidget(
+            _panel_card("Equal-Area Stereonet", self._stereo, header_widget=self._show_csd)
+        )
 
         self._analysis_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self._analysis_split.setChildrenCollapsible(False)
-        self._analysis_split.setHandleWidth(6)
+        self._analysis_split.setHandleWidth(8)
         self._analysis_split.addWidget(_panel_card("Intensity Decay", self._int_widget))
         self._pint_card = _panel_card("Paleointensity (Arai)", self._pint_widget)
         self._analysis_split.addWidget(self._pint_card)
         secondary_split.addWidget(self._analysis_split)
-        secondary_split.setSizes([320, 260])
+        secondary_split.setSizes([235, 275])
+        secondary_split.setStretchFactor(0, 1)
+        secondary_split.setStretchFactor(1, 1)
 
         plots_split.addWidget(secondary_split)
         plots_split.setSizes(self._wide_split_sizes[1])
         right_split.addWidget(plots_split)
 
         self._table = DataTableWidget()
-        right_split.addWidget(_panel_card("Measurement Table", self._table, "Vector columns follow the selected coordinate system."))
-        right_split.setSizes([580, 220])
+        right_split.addWidget(
+            _panel_card(
+                "Measurement Table",
+                self._table,
+                "Vector columns follow the selected coordinate system.",
+            )
+        )
+        right_split.setSizes([500, 245])
         main_split.addWidget(right_split)
         main_split.setSizes(self._wide_split_sizes[0])
         vl.addWidget(main_split, 1)
@@ -934,53 +1512,72 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._body.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self._body.setWidgetResizable(True)
         self._body.setWidget(root)
-        self.setCentralWidget(self._body)
 
-        self.statusBar().showMessage("Open a CIT specimen, a sample index, or a MagIC directory.")
-        self.setStyleSheet(
-            "QFrame#viewerCard { background: #ffffff; border: 1px solid #d9dde3; border-radius: 12px; }"
-            "QListWidget, QTableWidget, QComboBox, QTextBrowser { background: #ffffff; }"
+        self._header = install_glass_shell(
+            self,
+            self._body,
+            title="Data Review",
+            subtitle="Live demagnetization plots, stereonet projection, PCA fit & next-step guidance",
+            badge="DATA REVIEW",
+            margins=8,
         )
+        header_layout = self._header.layout()
+        if isinstance(header_layout, QtWidgets.QHBoxLayout):
+            header_layout.setContentsMargins(14, 7, 12, 7)
+            icon = load_app_icon(_ICON_NAME, _viewer_assets_dir())
+            if not icon.isNull():
+                brand = QtWidgets.QLabel()
+                brand.setObjectName("brandMark")
+                brand.setPixmap(icon.pixmap(34, 34))
+                brand.setFixedSize(34, 34)
+                header_layout.insertWidget(0, brand, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+
+        self._status_meta = QtWidgets.QLabel("")
+        self._status_meta.setObjectName("statusBarMeta")
+        self.statusBar().addPermanentWidget(self._status_meta)
+        self.statusBar().showMessage("Open a CIT specimen, a sample index, or a MagIC directory.")
+        self.setStyleSheet(DATA_VIEWER_GLASS_QSS)
 
     def _build_toolbar(self) -> QtWidgets.QFrame:
         toolbar = QtWidgets.QFrame()
         toolbar.setObjectName("viewerToolbar")
-        toolbar.setStyleSheet(
-            "QFrame#viewerToolbar { background: #ffffff; border-bottom: 1px solid rgba(122,2,25,0.10); }"
-        )
-        layout = QtWidgets.QVBoxLayout(toolbar)
-        layout.setContentsMargins(10, 7, 10, 7)
-        layout.setSpacing(5)
+        apply_glass_shadow(toolbar, blur=20, offset_y=4, alpha=20)
+        controls = FlowLayout(toolbar, margin=7, h_spacing=9, v_spacing=5)
 
-        actions = QtWidgets.QWidget()
-        files = FlowLayout(actions)
-        for text, open_source in (("Open File…", self._open_file), ("Open MagIC…", self._open_directory),
-                                  ("Load Demo", self._load_demo)):
-            button = QtWidgets.QPushButton(text)
-            button.clicked.connect(open_source)
-            files.addWidget(button)
-        layout.addWidget(actions)
+        self._open_file_btn = QtWidgets.QPushButton("Open File…")
+        self._open_file_btn.setObjectName("accent")
+        self._open_file_btn.setAccessibleName("Open data file")
+        self._open_file_btn.clicked.connect(self._open_file)
 
-        settings = QtWidgets.QWidget()
-        controls = FlowLayout(settings)
+        self._open_magic_btn = QtWidgets.QPushButton("Open MagIC…")
+        self._open_magic_btn.setObjectName("secondaryTint")
+        self._open_magic_btn.setAccessibleName("Open MagIC directory")
+        self._open_magic_btn.clicked.connect(self._open_directory)
+
+        self._load_demo_btn = QtWidgets.QPushButton("Load Demo")
+        self._load_demo_btn.setAccessibleName("Load demo dataset")
+        self._load_demo_btn.clicked.connect(self._load_demo)
+        controls.addWidget(_control_group(self._open_file_btn, self._open_magic_btn, self._load_demo_btn))
+
         self._coord_combo = QtWidgets.QComboBox()
         self._coord_combo.setAccessibleName("Coordinate system")
         self._coord_combo.addItem("Specimen", "specimen")
         self._coord_combo.addItem("Geographic", "geographic")
         self._coord_combo.addItem("Tilt-corrected", "tilt-corrected")
         self._coord_combo.currentIndexChanged.connect(self._update_all)
-        controls.addWidget(_control_group(QtWidgets.QLabel("Frame"), self._coord_combo))
+        controls.addWidget(_control_group(_field_label("Frame"), self._coord_combo))
 
         self._scale_csd = QtWidgets.QCheckBox("Scale by CSD")
+        self._scale_csd.setAccessibleName("Scale point size by circular standard deviation")
         self._scale_csd.setToolTip("Scale point size by circular standard deviation.")
         self._scale_csd.toggled.connect(self._update_all)
-        controls.addWidget(self._scale_csd)
+        controls.addWidget(_control_group(self._scale_csd))
 
         self._view_combo = QtWidgets.QComboBox()
         self._view_combo.setAccessibleName("Specimen plot")
         self._view_combo.addItems(["Zijderveld (2D)", "Vectors (3D)"])
         self._view_combo.currentIndexChanged.connect(self._sync_directional_stack)
-        controls.addWidget(_control_group(QtWidgets.QLabel("Plot"), self._view_combo))
+        controls.addWidget(_control_group(_field_label("Plot"), self._view_combo))
 
         self._fit_start = QtWidgets.QComboBox()
         self._fit_end = QtWidgets.QComboBox()
@@ -990,46 +1587,63 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             combo.setMinimumContentsLength(10)
             combo.currentTextChanged.connect(combo.setToolTip)
             combo.currentIndexChanged.connect(self._handle_fit_range_change)
-        controls.addWidget(_control_group(QtWidgets.QLabel("Fit from"), self._fit_start))
-        controls.addWidget(_control_group(QtWidgets.QLabel("Fit to"), self._fit_end))
+        controls.addWidget(_control_group(_field_label("Fit from"), self._fit_start))
+        controls.addWidget(_control_group(_field_label("Fit to"), self._fit_end))
 
         self._include_origin = QtWidgets.QCheckBox("Anchor fit to origin")
+        self._include_origin.setAccessibleName("Anchor PCA fit to origin")
         self._include_origin.toggled.connect(self._update_all)
-        controls.addWidget(self._include_origin)
+        controls.addWidget(_control_group(self._include_origin))
 
         self._auto_watch = QtWidgets.QCheckBox("Auto-watch")
+        self._auto_watch.setAccessibleName("Auto-watch dataset files for updates")
         self._auto_watch.setChecked(True)
         self._auto_watch.toggled.connect(self._refresh_watch_paths)
-        controls.addWidget(self._auto_watch)
 
         self._watch_lbl = QtWidgets.QLabel("Watch off")
-        self._watch_lbl.setStyleSheet("color: #7a736d; font-size: 11px;")
-        controls.addWidget(self._watch_lbl)
-        layout.addWidget(settings)
+        self._watch_lbl.setObjectName("watchPill")
+        self._watch_lbl.setProperty("state", "off")
+        self._watch_lbl.setAccessibleName("File watch status")
+        controls.addWidget(_control_group(self._auto_watch, self._watch_lbl))
         return toolbar
+
+    def _set_watch_state(self, text: str, state: str = "off") -> None:
+        self._watch_lbl.setText(text)
+        if self._watch_lbl.property("state") != state:
+            self._watch_lbl.setProperty("state", state)
+            style = self._watch_lbl.style()
+            style.unpolish(self._watch_lbl)
+            style.polish(self._watch_lbl)
+        self._watch_lbl.update()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
+        if self._resizing_layout:
+            return
         compact = event.size().width() < _COMPACT_VIEW_WIDTH
         if compact == self._compact_layout:
             return
-        self._compact_layout = compact
-        if compact:
-            self._wide_split_sizes = (self._main_split.sizes(), self._plots_split.sizes())
+        self._resizing_layout = True
+        try:
+            self._compact_layout = compact
+            if compact:
+                self._wide_split_sizes = (self._main_split.sizes(), self._plots_split.sizes())
 
-        orientation = QtCore.Qt.Vertical if compact else QtCore.Qt.Horizontal
-        self._main_split.setOrientation(orientation)
-        self._main_split.insertWidget(0 if compact else 1, self._right_split)
-        self._plots_split.setOrientation(orientation)
-        self._analysis_split.setOrientation(orientation)
-        self._summary_panel.setMaximumWidth(self._body.maximumWidth() if compact else 340)
-        if compact:
-            self._main_split.setSizes([3, 1])
-            self._plots_split.setSizes([1, 1])
-        else:
-            self._main_split.setSizes(self._wide_split_sizes[0])
-            self._plots_split.setSizes(self._wide_split_sizes[1])
-        self._body.verticalScrollBar().setValue(0)
+            orientation = QtCore.Qt.Vertical if compact else QtCore.Qt.Horizontal
+            self._main_split.setOrientation(orientation)
+            self._main_split.insertWidget(0 if compact else 1, self._right_split)
+            self._plots_split.setOrientation(orientation)
+            self._analysis_split.setOrientation(orientation)
+            self._summary_panel.setMaximumWidth(self._body.maximumWidth() if compact else 340)
+            if compact:
+                self._main_split.setSizes([3, 1])
+                self._plots_split.setSizes([1, 1])
+            else:
+                self._main_split.setSizes(self._wide_split_sizes[0])
+                self._plots_split.setSizes(self._wide_split_sizes[1])
+            self._body.verticalScrollBar().setValue(0)
+        finally:
+            self._resizing_layout = False
 
     # ── Menu ───────────────────────────────────────────────────────────────
     def _build_menu(self) -> None:
@@ -1119,6 +1733,7 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._load_request = load_request
         self._loaded_dataset_name = dataset_name
         self._source_lbl.setText(f"Source: {dataset_name}\nKind: {dataset.source_kind.replace('_', ' ')}")
+        self._specimen_count_badge.setText(str(len(dataset.specimens)))
         row = -1
         with QtCore.QSignalBlocker(self._specimen_list):
             self._specimen_list.clear()
@@ -1235,7 +1850,13 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             self._watcher.removePaths(existing)
 
         if not self._auto_watch.isChecked() or self._dataset is None or self._load_request is None:
-            self._watch_lbl.setText("Watch off")
+            self._set_watch_state("Watch off", "off")
+            if self._dataset is not None and self._dataset.source_kind == "demo":
+                self._header.set_status("Demo dataset")
+            elif self._current_specimen is None:
+                self._header.set_status("No specimen loaded", "warning")
+            else:
+                self._header.set_status("Loaded · Watch off", "ready")
             return
 
         paths = [path for path in watch_paths_for_dataset(self._dataset) if path.exists()]
@@ -1246,14 +1867,17 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         if dirs:
             self._watcher.addPaths(dirs)
         count = len(files) + len(dirs)
-        self._watch_lbl.setText(f"Watching {count} path{'s' if count != 1 else ''}")
+        watch_text = f"Watching {count} path{'s' if count != 1 else ''}"
+        self._set_watch_state(watch_text, "watching" if count else "off")
+        self._header.set_status(watch_text, "active" if count else "ready")
 
     def _schedule_watched_reload(self, changed_path: str) -> None:
         if not self._auto_watch.isChecked() or self._load_request is None:
             return
-        self._watch_lbl.setText("Change detected")
+        self._set_watch_state("Change detected", "watching")
         self._watch_lbl.setToolTip(Path(changed_path).name)
         self._reload_timer.start()
+        self._header.set_status("Change detected", "active")
 
     def _reload_watched_source(self) -> None:
         if self._load_request is None:
@@ -1271,11 +1895,13 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
                 preferred_fit_bounds=fit_bounds,
             )
             stamp = QtCore.QTime.currentTime().toString("HH:mm:ss")
-            self._watch_lbl.setText(f"Reloaded {stamp}")
+            self._set_watch_state(f"Reloaded {stamp}", "reloaded")
             self.statusBar().showMessage(f"Auto-reloaded {source_path.name} at {stamp}")
+            self._header.set_status(f"Reloaded {stamp}", "ready")
         except Exception as exc:
-            self._watch_lbl.setText("Auto-reload failed")
+            self._set_watch_state("Auto-reload failed", "error")
             self.statusBar().showMessage(f"Auto-reload failed: {exc}")
+            self._header.set_status("Auto-reload failed", "error")
 
     def _update_all(self) -> None:
         coordinate_system = self._current_coordinate_system()
@@ -1295,15 +1921,18 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._sync_analysis_panels()
 
         if not self._current_specimen:
+            self._experiment_badge.setText("n/a")
             self._experiment_lbl.setText("Experiment type: n/a")
             self._step_count_lbl.setText("Steps: 0")
             self._fit_summary.setText("Fit summary will appear here once a specimen is loaded.")
             self._suggestion_title.setText("No suggestion yet")
             self._suggestion_text.setHtml("<p>Load a specimen to see interpretation guidance.</p>")
+            self._status_meta.setText("No specimen loaded")
             return
 
         suggestion = next_step_suggestion(self._current_specimen)
         fit = principal_component_fit(fit_steps, coordinate_system=coordinate_system, include_origin=self._include_origin.isChecked()) if fit_steps else None
+        self._experiment_badge.setText(self._current_specimen.experiment_type)
         self._experiment_lbl.setText(f"Experiment type: {self._current_specimen.experiment_type}")
         total = len(self._current_specimen.steps)
         shown = f"{total - first} of {total}" if first else str(total)
@@ -1316,6 +1945,10 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             + "</p><ul>"
             + "".join(f"<li>{reason}</li>" for reason in suggestion.reasons)
             + "</ul>"
+        )
+        frame_label = self._coord_combo.currentText()
+        self._status_meta.setText(
+            f"{self._current_specimen.name} · {frame_label} frame · {shown} steps"
         )
 
     def _show_format_help(self) -> None:
@@ -1360,31 +1993,57 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def _control_group(*widgets: QtWidgets.QWidget) -> QtWidgets.QWidget:
     group = QtWidgets.QWidget()
+    group.setMinimumHeight(28)
     layout = QtWidgets.QHBoxLayout(group)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
     for widget in widgets:
-        layout.addWidget(widget)
+        layout.addWidget(widget, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
     return group
+
+
+def _field_label(text: str) -> QtWidgets.QLabel:
+    label = QtWidgets.QLabel(text)
+    label.setObjectName("fieldLabel")
+    return label
 
 
 def _section_label(text: str) -> QtWidgets.QLabel:
     label = QtWidgets.QLabel(text)
-    label.setStyleSheet("font-size: 12px; font-weight: 700; color: #7A0219;")
+    label.setObjectName("sectionTitle")
     return label
 
 
-def _panel_card(title: str, content: QtWidgets.QWidget, note: str | None = None) -> QtWidgets.QFrame:
+def _panel_card(
+    title: str,
+    content: QtWidgets.QWidget,
+    note: str | None = None,
+    *,
+    object_name: str = "card",
+    header_widget: QtWidgets.QWidget | None = None,
+) -> QtWidgets.QFrame:
     card = QtWidgets.QFrame()
-    card.setObjectName("viewerCard")
+    card.setObjectName(object_name)
+    apply_glass_shadow(card, blur=24, offset_y=6, alpha=26)
     layout = QtWidgets.QVBoxLayout(card)
-    layout.setContentsMargins(12, 12, 12, 12)
-    layout.setSpacing(8)
-    layout.addWidget(_section_label(title))
-    if note:
+    layout.setContentsMargins(11, 8, 11, 10)
+    layout.setSpacing(6)
+    header = QtWidgets.QHBoxLayout()
+    header.setContentsMargins(0, 0, 0, 0)
+    header.setSpacing(8)
+    header.addWidget(_section_label(title))
+    header.addStretch()
+    if header_widget is not None:
+        header.addWidget(header_widget)
+    elif note:
         note_label = QtWidgets.QLabel(note)
+        note_label.setObjectName("cardNote")
+        header.addWidget(note_label)
+    layout.addLayout(header)
+    if note and header_widget is not None:
+        note_label = QtWidgets.QLabel(note)
+        note_label.setObjectName("cardNote")
         note_label.setWordWrap(True)
-        note_label.setStyleSheet("color: #6b7280; font-size: 11px;")
         layout.addWidget(note_label)
     layout.addWidget(content, 1)
     return card
@@ -1406,19 +2065,13 @@ def _format_fit_summary(fit) -> str:
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
-_ICON_NAME = "data_viewer_icon.png"
-
-
 def main() -> int:
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
     apply_window_bounds_guard(app)
-    apply_liquid_glass_theme(app)
+    apply_glassmorphism_theme(app)
 
-    assets_dir = asset_directory(
-        "data_viewer_assets",
-        Path(__file__).resolve().parent.parent / "assets",
-    )
+    assets_dir = _viewer_assets_dir()
     set_app_icon(app, _ICON_NAME, assets_dir)
 
     win = ZijderveldWindow()
