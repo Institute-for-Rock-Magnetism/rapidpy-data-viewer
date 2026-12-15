@@ -2084,4 +2084,8 @@ def main() -> int:
     win = ZijderveldWindow()
     set_app_icon(win, _ICON_NAME, assets_dir)
     win.show()
+    from rapidpy_common.updates import start_module_updates
+    from . import __version__
+
+    start_module_updates(win, "data_viewer", "RapidPy DataViewer", __version__)
     return app.exec()
