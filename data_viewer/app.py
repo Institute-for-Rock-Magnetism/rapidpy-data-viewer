@@ -2035,13 +2035,17 @@ def _panel_card(
     header.setContentsMargins(0, 0, 0, 0)
     header.setSpacing(8)
     header.addWidget(_section_label(title))
-    header.addStretch()
-    if header_widget is not None:
-        header.addWidget(header_widget)
-    elif note:
+    if header_widget is None and note:
+        # Wrap on narrow displays so the note never sets the card's minimum width.
         note_label = QtWidgets.QLabel(note)
         note_label.setObjectName("cardNote")
-        header.addWidget(note_label)
+        note_label.setWordWrap(True)
+        note_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(note_label, 1)
+    else:
+        header.addStretch()
+        if header_widget is not None:
+            header.addWidget(header_widget)
     layout.addLayout(header)
     if note and header_widget is not None:
         note_label = QtWidgets.QLabel(note)
