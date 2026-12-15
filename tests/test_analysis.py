@@ -11,12 +11,11 @@ import numpy as np
 
 VIEWER_ROOT = Path(__file__).resolve().parents[1]
 RAPIDPY_ROOT = Path(__file__).resolve().parents[2]
-RAPID_MAIN_ROOT = RAPIDPY_ROOT / "rapid_main"
 
+sys.path.insert(0, str(RAPIDPY_ROOT))
 sys.path.insert(0, str(VIEWER_ROOT))
-sys.path.insert(0, str(RAPID_MAIN_ROOT))
 
-from rapid_main.data_model import MeasurementStep, SpecimenMeta
+from rapidpy_common.data_model import MeasurementStep, SpecimenMeta
 from data_viewer.app import _has_paleointensity_data, _orthogonal_projection_components, _step_label_indices
 from data_viewer.analysis import (
     next_step_suggestion, principal_component_fit, principal_component_segment, stereonet_csd_arcs,

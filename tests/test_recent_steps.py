@@ -10,15 +10,15 @@ from unittest.mock import patch
 
 VIEWER_ROOT = Path(__file__).resolve().parents[1]
 RAPIDPY_ROOT = VIEWER_ROOT.parent
-sys.path[:0] = [str(VIEWER_ROOT), str(RAPIDPY_ROOT / "rapid_main"), str(RAPIDPY_ROOT)]
+sys.path[:0] = [str(VIEWER_ROOT), str(RAPIDPY_ROOT)]
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtCore, QtTest, QtWidgets
 
 from data_viewer.app import ZijderveldWindow
-from rapid_main.data_model import MeasurementStep, SpecimenMeta
-from rapid_main.io.magic_writer import write_measurements
-from rapid_main.io.specimen_writer import append_step, write_header
+from rapidpy_common.data_model import MeasurementStep, SpecimenMeta
+from rapidpy_common.io.magic_writer import write_measurements
+from rapidpy_common.io.specimen_writer import append_step, write_header
 
 
 class TestRecentTreatmentSteps(unittest.TestCase):

@@ -7,8 +7,8 @@ from typing import Iterable, Literal, Sequence
 import numpy as np
 
 from data_viewer.data_loading import MeasurementStep, PaleointensityPoint, ViewerSpecimen
-from rapid_main.analysis import fit_cartesian_component
-from rapid_main.geometry import Angular3D, angular3d_to_viewer_cartesian3d
+from rapidpy_common.analysis import fit_cartesian_component
+from rapidpy_common.geometry import Angular3D, angular3d_to_viewer_cartesian3d
 
 
 CoordinateSystem = Literal["specimen", "geographic", "tilt-corrected"]

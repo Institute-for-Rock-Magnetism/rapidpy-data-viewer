@@ -14,25 +14,12 @@ from pathlib import Path
 from typing import Iterable
 from zipfile import ZipFile
 
-try:
-    from rapid_main.data_model import MeasurementStep, RmgRecord, SpecimenMeta
-    from rapid_main.io.bundle_history import ARCHIVE_MANIFEST, ARCHIVE_PAYLOAD, is_bundle_archive, open_bundle_archive
-    from rapid_main.io.rmg_reader import parse_rmg
-    from rapid_main.io.sam_reader import read_sam, specimen_path
-    from rapid_main.io.specimen_reader import parse_specimen, read_specimen
-    from rapid_main.specimen_paths import contained_path, relative_specimen_path
-except ModuleNotFoundError:
-    rapidpy_root = Path(__file__).resolve().parents[2]
-    rapid_main_root = rapidpy_root / "rapid_main"
-    if str(rapid_main_root) not in sys.path:
-        sys.path.insert(0, str(rapid_main_root))
-    sys.modules.pop("rapid_main", None)
-    from rapid_main.data_model import MeasurementStep, RmgRecord, SpecimenMeta
-    from rapid_main.io.bundle_history import ARCHIVE_MANIFEST, ARCHIVE_PAYLOAD, is_bundle_archive, open_bundle_archive
-    from rapid_main.io.rmg_reader import parse_rmg
-    from rapid_main.io.sam_reader import read_sam, specimen_path
-    from rapid_main.io.specimen_reader import parse_specimen, read_specimen
-    from rapid_main.specimen_paths import contained_path, relative_specimen_path
+from rapidpy_common.data_model import MeasurementStep, RmgRecord, SpecimenMeta
+from rapidpy_common.io.bundle_history import ARCHIVE_MANIFEST, ARCHIVE_PAYLOAD, is_bundle_archive, open_bundle_archive
+from rapidpy_common.io.rmg_reader import parse_rmg
+from rapidpy_common.io.sam_reader import read_sam, specimen_path
+from rapidpy_common.io.specimen_reader import parse_specimen, read_specimen
+from rapidpy_common.specimen_paths import contained_path, relative_specimen_path
 
 
 @dataclass
