@@ -1,5 +1,7 @@
 # RapidPy DataViewer
 
+> Part of [RAPID](https://github.com/Institute-for-Rock-Magnetism/RAPID), the IRM 2G SQUID magnetometer software. This repository is pinned in RAPID at `RapidPy/data_viewer`; build, install and test it from a RAPID checkout ([module repositories](https://github.com/Institute-for-Rock-Magnetism/RAPID/blob/main/docs/MODULE_REPOS.md)). It has its own version and releases. License: GPL-3.0.
+
 RapidPy DataViewer is intended to stay lightweight. The goal is not to recreate the full `pmag_gui.py` or `demag_gui.py` workflow, but to give operators and students a fast live-view module they can open during measurement runs to inspect current data, check whether a directional component is emerging cleanly, and get a practical hint about the next demagnetization step.
 
 ## Current Scope
