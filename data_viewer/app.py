@@ -33,6 +33,7 @@ from data_viewer.data_loading import (
 )
 from data_viewer.plot3d import Vector3DWidget
 from data_viewer.plots import IntensityWidget, StereonetWidget, ZijderveldWidget, control_group, direction_of
+from rapidpy_common.docks import create_dock_host, make_dock_widget, populate_panels_menu
 from rapidpy_common.flow_layout import FlowLayout
 from rapidpy_common.glass import (
     GLASS,
@@ -46,6 +47,7 @@ from rapidpy_common.widgets import ContentComboBox
 
 FitBounds = tuple[tuple[str, int] | None, tuple[str, int] | None]
 _COMPACT_VIEW_WIDTH = 850
+_LAYOUT_VERSION = 1
 _PLOT_BG = "#FFFDF9"
 _PLOT_AXIS = "#5F5154"
 _PLOT_INK = GLASS.ink
@@ -195,25 +197,66 @@ QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#viewerToolbar {{
     border: 1px solid rgba(122, 2, 25, 0.16);
     border-radius: 13px;
 }}
-QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#viewerCard,
-QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#card {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(255, 255, 255, 0.88), stop:1 rgba(255, 251, 249, 0.74));
-    border: 1px solid rgba(255, 255, 255, 0.94);
-    border-bottom-color: rgba(122, 2, 25, 0.15);
-    border-radius: 14px;
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost {{
+    background: transparent;
 }}
-QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#liveHeroCard {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(255, 255, 255, 0.94), stop:1 rgba(255, 249, 246, 0.82));
-    border: 1px solid rgba(122, 2, 25, 0.20);
-    border-left: 4px solid {GLASS.maroon};
-    border-radius: 14px;
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost::separator {{
+    background: transparent;
+    width: 8px;
+    height: 8px;
 }}
-QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#plotContainer {{
-    background: {_PLOT_BG};
-    border: 1px solid rgba(122, 2, 25, 0.15);
-    border-radius: 10px;
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost::separator:hover {{
+    background: rgba(122, 2, 25, 0.22);
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost QDockWidget {{
+    color: {GLASS.ink};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#dockTitleBar {{
+    background: #ffffff;
+    border: 1px solid #dfe2e7;
+    border-bottom: none;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#dockTitleBar QLabel#dockTitleLabel {{
+    background: transparent;
+    color: {GLASS.maroon_dark};
+    font-size: 12.5px;
+    font-weight: 640;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#dockTitleBar QToolButton#dockTitleBtn {{
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 2px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#dockTitleBar QToolButton#dockTitleBtn:hover {{
+    background: #eef0f3;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#dockBody {{
+    background: #ffffff;
+    border: 1px solid #dfe2e7;
+    border-top: none;
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost > QTabBar {{
+    background: transparent;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost > QTabBar::tab {{
+    background: transparent;
+    color: #6b7280;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 5px 12px;
+    font-size: 12px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost > QTabBar::tab:selected {{
+    color: {GLASS.maroon_dark};
+    border-bottom: 2px solid {GLASS.maroon};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QMainWindow#viewerDockHost > QTabBar::tab:hover {{
+    color: {GLASS.ink};
 }}
 QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#plotLegend,
 QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#stepReadout {{
@@ -796,7 +839,14 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self.resize(1380, 860)
         self._compact_layout = False
         self._resizing_layout = False
-        self._wide_split_sizes = ([270, 1090], [700, 390])
+        self._shown = False
+        self._size_timer = QtCore.QTimer(self)  # owned by the window, so it stops with it
+        self._size_timer.setSingleShot(True)
+        self._size_timer.setInterval(0)
+        self._size_timer.timeout.connect(self._size_panels)
+        self._panel_sizes: list[tuple[list, list[int], QtCore.Qt.Orientation]] = []
+        self._wide_state: QtCore.QByteArray | None = None
+        self._settings: QtCore.QSettings | None = None
         self._selected_step: int | None = None
         self._dataset: ViewerDataset | None = None
         self._current_specimen: ViewerSpecimen | None = None
@@ -824,33 +874,9 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._toolbar = self._build_toolbar()
         vl.addWidget(self._toolbar)
 
-        main_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
-        main_split.setChildrenCollapsible(False)
-        main_split.setHandleWidth(8)
-        self._main_split = main_split
-
-        left_panel = QtWidgets.QFrame()
-        self._summary_panel = left_panel
-        left_panel.setMaximumWidth(340)
-        left_layout = QtWidgets.QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(10)
-
-        source_card = QtWidgets.QFrame()
-        source_card.setObjectName("card")
-        apply_glass_shadow(source_card, blur=24, offset_y=6, alpha=26)
-        source_layout = QtWidgets.QVBoxLayout(source_card)
-        source_layout.setContentsMargins(12, 10, 12, 12)
-        source_layout.setSpacing(6)
-        source_hdr = QtWidgets.QHBoxLayout()
-        source_hdr.setContentsMargins(0, 0, 0, 0)
-        source_hdr.setSpacing(6)
-        source_hdr.addWidget(_section_label("Dataset Summary"))
-        source_hdr.addStretch()
+        # Dataset
         self._experiment_badge = QtWidgets.QLabel("AF")
         self._experiment_badge.setObjectName("metaBadge")
-        source_hdr.addWidget(self._experiment_badge)
-        source_layout.addLayout(source_hdr)
         self._source_lbl = QtWidgets.QLabel("Demo dataset")
         self._source_lbl.setObjectName("sourceTitle")
         self._source_lbl.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -863,38 +889,14 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._fit_summary.setAccessibleName("PCA fit summary")
         for widget in (self._source_lbl, self._experiment_lbl, self._step_count_lbl, self._fit_summary):
             widget.setWordWrap(True)
-            source_layout.addWidget(widget)
-        left_layout.addWidget(source_card)
 
-        specimen_card = QtWidgets.QFrame()
-        specimen_card.setObjectName("card")
-        apply_glass_shadow(specimen_card, blur=24, offset_y=6, alpha=26)
-        specimen_layout = QtWidgets.QVBoxLayout(specimen_card)
-        specimen_layout.setContentsMargins(12, 10, 12, 12)
-        specimen_layout.setSpacing(6)
-        specimen_hdr = QtWidgets.QHBoxLayout()
-        specimen_hdr.setContentsMargins(0, 0, 0, 0)
-        specimen_hdr.setSpacing(6)
-        specimen_hdr.addWidget(_section_label("Specimens"))
-        specimen_hdr.addStretch()
         self._specimen_count_badge = QtWidgets.QLabel("0")
         self._specimen_count_badge.setObjectName("metaBadge")
-        specimen_hdr.addWidget(self._specimen_count_badge)
-        specimen_layout.addLayout(specimen_hdr)
         self._specimen_list = QtWidgets.QListWidget()
         self._specimen_list.setMinimumHeight(56)
         self._specimen_list.setAccessibleName("Specimen list")
         self._specimen_list.currentRowChanged.connect(self._change_specimen)
-        specimen_layout.addWidget(self._specimen_list, 1)
-        left_layout.addWidget(specimen_card, 1)
 
-        suggestion_card = QtWidgets.QFrame()
-        suggestion_card.setObjectName("card")
-        apply_glass_shadow(suggestion_card, blur=24, offset_y=6, alpha=26)
-        suggestion_layout = QtWidgets.QVBoxLayout(suggestion_card)
-        suggestion_layout.setContentsMargins(12, 10, 12, 12)
-        suggestion_layout.setSpacing(6)
-        suggestion_layout.addWidget(_section_label("Next-Step Hint"))
         self._suggestion_title = QtWidgets.QLabel("No suggestion yet")
         self._suggestion_title.setObjectName("suggestionTitle")
         self._suggestion_title.setWordWrap(True)
@@ -908,19 +910,10 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             "ul { margin: 2px 0 0 0; padding-left: 16px; } "
             "li { margin-bottom: 2px; }"
         )
-        suggestion_layout.addWidget(self._suggestion_title)
-        suggestion_layout.addWidget(self._suggestion_text, 1)
-        left_layout.addWidget(suggestion_card, 3)
 
-        main_split.addWidget(left_panel)
-
-        self._directional_stack = QtWidgets.QStackedWidget()
         self._zij = ZijderveldWidget()
         self._vector3d = Vector3DWidget()
-        self._directional_stack.addWidget(self._zij)
-        self._directional_stack.addWidget(self._vector3d)
         self._susceptibility_widget = SusceptibilityWidget()
-        self._directional_stack.addWidget(self._susceptibility_widget)
 
         self._stereo = StereonetWidget()
         self._show_csd = QtWidgets.QCheckBox("CSD contours")
@@ -931,56 +924,36 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._int_widget = IntensityWidget()
         self._pint_widget = PaleointensityWidget()
 
-        plots_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
-        plots_split.setChildrenCollapsible(False)
-        plots_split.setHandleWidth(8)
-        self._plots_split = plots_split
-        centre_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
-        centre_split.setChildrenCollapsible(False)
-        centre_split.setHandleWidth(8)
-        self._centre_split = centre_split
-        centre_split.addWidget(
-            _panel_card("Zijderveld Diagram", self._directional_stack, object_name="liveHeroCard",
-                        header_widget=self._view_combo)
-        )
-
-        secondary_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
-        secondary_split.setChildrenCollapsible(False)
-        secondary_split.setHandleWidth(8)
-        secondary_split.addWidget(
-            _panel_card("Equal-Area Stereonet", self._stereo, header_widget=self._show_csd)
-        )
-
-        self._analysis_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
-        self._analysis_split.setChildrenCollapsible(False)
-        self._analysis_split.setHandleWidth(8)
-        self._analysis_split.addWidget(_panel_card("Intensity Decay", self._int_widget))
-        self._pint_card = _panel_card("Paleointensity (Arai)", self._pint_widget)
-        self._analysis_split.addWidget(self._pint_card)
-        secondary_split.addWidget(self._analysis_split)
-        secondary_split.setSizes([360, 290])
-        secondary_split.setStretchFactor(0, 1)
-        secondary_split.setStretchFactor(1, 1)
-
         self._table = DataTableWidget()
         self._table.itemSelectionChanged.connect(self._select_table_step)
-        self._table_card = _panel_card(
-            "Measurement Table", self._table, "Click a step to find it in every plot.",
-        )
-        centre_split.addWidget(self._table_card)
-        centre_split.setSizes([500, 190])
-        centre_split.setStretchFactor(0, 4)
-        centre_split.setStretchFactor(1, 1)
-        plots_split.addWidget(centre_split)
-        plots_split.addWidget(secondary_split)
-        plots_split.setStretchFactor(0, 2)
-        plots_split.setStretchFactor(1, 1)
-        plots_split.setSizes(self._wide_split_sizes[1])
+        self._table.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table.customContextMenuRequested.connect(self._show_table_menu)
         for plot in (self._zij, self._vector3d, self._stereo, self._int_widget):
             plot.step_selected.connect(self._select_step)
-        main_split.addWidget(plots_split)
-        main_split.setSizes(self._wide_split_sizes[0])
-        vl.addWidget(main_split, 1)
+            plot.step_hovered.connect(self._hover_step)
+            plot.menu.fit_edge.connect(self._set_fit_edge)
+
+        self._docks_host = create_dock_host("viewerDockHost")
+        self._docks = {
+            key: self._make_panel(key, title, widgets, extras)
+            for key, title, widgets, extras in (
+                ("dataset", "Dataset", (self._source_lbl, self._experiment_lbl, self._step_count_lbl,
+                                        self._fit_summary, None), (self._experiment_badge,)),
+                ("specimens", "Specimens", (self._specimen_list,), (self._specimen_count_badge,)),
+                ("hint", "Next step", (self._suggestion_title, self._suggestion_text), ()),
+                ("zijderveld", "Zijderveld", (self._zij,), ()),
+                ("3d", "3D view", (self._vector3d,), ()),
+                ("susceptibility", "Susceptibility", (self._susceptibility_widget,), ()),
+                ("net", "Equal area", (self._stereo,), (self._show_csd,)),
+                ("decay", "Intensity", (self._int_widget,), ()),
+                ("arai", "Paleointensity (Arai)", (self._pint_widget,), ()),
+                ("table", "Measurements", (self._table,), ()),
+            )
+        }
+        # These two appear with data that fills them.
+        self._available = {"susceptibility": False, "arai": False}
+        self._arrange("standard")
+        vl.addWidget(self._docks_host, 1)
 
         self._body = QtWidgets.QScrollArea()
         self._body.setAccessibleName("Data Review content")
@@ -1012,6 +985,156 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self.statusBar().addPermanentWidget(self._status_meta)
         self.statusBar().showMessage("Open a CIT specimen, a sample index, or a MagIC directory.")
         self.setStyleSheet(DATA_VIEWER_GLASS_QSS)
+
+    def _make_panel(self, key: str, title: str, widgets, extras) -> QtWidgets.QDockWidget:
+        body = QtWidgets.QFrame()
+        body.setObjectName("dockBody")
+        layout = QtWidgets.QVBoxLayout(body)
+        layout.setContentsMargins(10, 6, 10, 10)
+        layout.setSpacing(6)
+        for widget in widgets:
+            if widget is None:
+                layout.addStretch(1)
+            else:
+                stretches = widget.sizePolicy().verticalPolicy() == QtWidgets.QSizePolicy.Policy.Expanding
+                layout.addWidget(widget, 1 if stretches or len(widgets) == 1 else 0)
+        return make_dock_widget(title, f"viewer_{key}", body, self._docks_host, icon_color="#6b7280",
+                                grip_color="#b6bbc4", extra_title_widgets=extras, uppercase=False)
+
+    def _arrange(self, name: str) -> None:
+        """Put every panel in one of the built-in layouts."""
+        host, docks = self._docks_host, self._docks
+        right, below = QtCore.Qt.Orientation.Horizontal, QtCore.Qt.Orientation.Vertical
+        for dock in docks.values():
+            dock.setFloating(False)
+            host.removeDockWidget(dock)
+        self._panel_sizes = []
+        hidden: tuple[str, ...] = ()
+        first = {"stacked": "zijderveld", "plots": "zijderveld", "compare": "zijderveld"}.get(name, "dataset")
+        host.addDockWidget(QtCore.Qt.DockWidgetArea.TopDockWidgetArea, docks[first])
+
+        def split(*moves) -> None:
+            for anchor, panel, direction in moves:
+                host.splitDockWidget(docks[anchor], docks[panel], direction)
+
+        def tabs(*groups) -> None:
+            for anchor, panel in groups:
+                host.tabifyDockWidget(docks[anchor], docks[panel])
+
+        def sizes(direction, **panels) -> None:
+            self._panel_sizes.append(([docks[key.strip("_")] for key in panels], list(panels.values()), direction))
+
+        for dock in docks.values():
+            dock.show()
+        if name == "stacked":
+            split(("zijderveld", "net", below), ("net", "decay", below), ("decay", "table", below),
+                  ("table", "specimens", below), ("specimens", "dataset", below), ("dataset", "hint", below))
+            tabs(("zijderveld", "3d"), ("3d", "susceptibility"), ("decay", "arai"))
+            sizes(below, zijderveld=420, net=330, decay=250, table=230, specimens=130, dataset=190, hint=210)
+        elif name == "compare":
+            split(("zijderveld", "net", below), ("zijderveld", "3d", right), ("net", "decay", right),
+                  ("decay", "table", right), ("table", "specimens", right))
+            tabs(("3d", "susceptibility"), ("decay", "arai"), ("specimens", "dataset"), ("dataset", "hint"))
+            sizes(below, zijderveld=430, net=260)
+            sizes(right, zijderveld=690, _3d=690)
+            sizes(right, net=270, decay=300, table=585, specimens=250)
+        elif name == "plots":
+            hidden = ("dataset", "specimens", "hint", "table")
+            split(("zijderveld", "decay", below), ("zijderveld", "3d", right), ("decay", "net", right))
+            tabs(("3d", "susceptibility"), ("decay", "arai"))
+            for key in hidden:
+                host.addDockWidget(QtCore.Qt.DockWidgetArea.TopDockWidgetArea, docks[key])
+                docks[key].hide()
+            sizes(below, zijderveld=400, decay=290)
+        else:
+            split(("dataset", "zijderveld", right), ("zijderveld", "net", right), ("dataset", "specimens", below),
+                  ("specimens", "hint", below), ("zijderveld", "table", below), ("net", "decay", below))
+            tabs(("zijderveld", "3d"), ("3d", "susceptibility"), ("decay", "arai"))
+            sizes(right, dataset=250, zijderveld=710, net=400)
+            sizes(below, dataset=200, specimens=170, hint=300)
+            sizes(below, zijderveld=480, table=190)
+            sizes(below, net=390, decay=280)
+        # A stack needs room for each panel, so the page scrolls instead of squeezing them.
+        host.setMinimumHeight(1760 if name == "stacked" else 0)
+        self._show_available()
+        docks["zijderveld"].raise_()
+        docks["decay"].raise_()
+        if "specimens" not in hidden:
+            docks["specimens"].raise_()
+        self._size_panels()
+        self._size_timer.start()  # again once Qt has placed them
+
+    def _size_panels(self) -> None:
+        self._tidy_tabs()
+        for docks, sizes, direction in self._panel_sizes:
+            self._docks_host.resizeDocks(docks, sizes, direction)
+
+    def _tidy_tabs(self) -> None:
+        for bar in self._docks_host.findChildren(QtWidgets.QTabBar, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly):
+            bar.setElideMode(QtCore.Qt.TextElideMode.ElideNone)
+            bar.setExpanding(False)
+            bar.setDrawBase(False)
+
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._shown:
+            self._shown = True
+            self._size_timer.start()
+
+    def _show_available(self) -> None:
+        for key, ready in self._available.items():
+            self._docks[key].toggleViewAction().setEnabled(ready)
+            if not ready:
+                self._docks[key].hide()
+
+    def _set_available(self, key: str, ready: bool) -> None:
+        """Show a panel when its data arrives, and leave it as the operator set it after that."""
+        if self._available[key] == ready:
+            return
+        self._available[key] = ready
+        self._docks[key].toggleViewAction().setEnabled(ready)
+        self._docks[key].setVisible(ready)
+
+    def restore_layout(self, settings: QtCore.QSettings) -> None:
+        """Open with the panels as they were left, and remember them when the window closes."""
+        self._settings = settings
+        geometry, state = settings.value("window/geometry"), settings.value("panels/state")
+        if isinstance(geometry, QtCore.QByteArray) and not geometry.isEmpty():
+            self.restoreGeometry(geometry)
+        if isinstance(state, QtCore.QByteArray) and not state.isEmpty():
+            if self._docks_host.restoreState(state, _LAYOUT_VERSION):
+                self._panel_sizes = []
+                self._tidy_tabs()
+                self._show_available()
+            else:
+                self._arrange("standard")
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        if self._settings is not None:
+            state = self._wide_state if self._compact_layout else self._docks_host.saveState(_LAYOUT_VERSION)
+            self._settings.setValue("panels/state", state)
+            self._settings.setValue("window/geometry", self.saveGeometry())
+            self._settings.sync()
+        for dock in self._docks.values():
+            if dock.isFloating():
+                dock.close()
+        super().closeEvent(event)
+
+    def _hover_step(self, index: int | None) -> None:
+        for plot in (self._zij, self._vector3d, self._stereo, self._int_widget):
+            plot.hover_step(index)
+
+    def _set_fit_edge(self, index: int, edge: str) -> None:
+        (self._fit_start if edge == "start" else self._fit_end).setCurrentIndex(index)
+
+    def _show_table_menu(self, position: QtCore.QPoint) -> None:
+        item = self._table.itemAt(position)
+        if item is None:
+            return
+        menu, row, label = QtWidgets.QMenu(self), item.row(), self._table.item(item.row(), 0).text()
+        menu.addAction(f"Start the fit at {label}", lambda: self._set_fit_edge(row, "start"))
+        menu.addAction(f"End the fit at {label}", lambda: self._set_fit_edge(row, "end"))
+        menu.popup(self._table.viewport().mapToGlobal(position))
 
     def _build_toolbar(self) -> QtWidgets.QFrame:
         toolbar = QtWidgets.QFrame()
@@ -1048,11 +1171,6 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._scale_csd.toggled.connect(self._update_all)
         controls.addWidget(control_group(self._scale_csd))
 
-        self._view_combo = ContentComboBox()
-        self._view_combo.setAccessibleName("Specimen plot")
-        self._view_combo.addItems(["2D projections", "3D view"])
-        self._view_combo.currentIndexChanged.connect(self._sync_directional_stack)
-
         self._fit_start = ContentComboBox()
         self._fit_end = ContentComboBox()
         for combo, name in ((self._fit_start, "Fit start"), (self._fit_end, "Fit end")):
@@ -1077,7 +1195,21 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._watch_lbl.setProperty("state", "off")
         self._watch_lbl.setAccessibleName("File watch status")
         controls.addWidget(control_group(self._auto_watch, self._watch_lbl))
+
+        self._layout_btn = QtWidgets.QToolButton()
+        self._layout_btn.setObjectName("viewButton")
+        self._layout_btn.setText("Layout")
+        self._layout_btn.setToolTip("Drag a panel by its title to move, stack or tab it. Drag the gaps to resize.")
+        self._layout_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        controls.addWidget(control_group(self._layout_btn))
         return toolbar
+
+    def _build_layout_menu(self, menu: QtWidgets.QMenu) -> None:
+        for text, name in (("&Standard", "standard"), ("&2D and 3D side by side", "compare"), ("&Plots only", "plots"),
+                           ("Single &column", "stacked")):
+            menu.addAction(text, lambda name=name: self._arrange(name))
+        menu.addSeparator()
+        populate_panels_menu(menu.addMenu("Show &panels"), list(self._docks.values()))
 
     def _set_watch_state(self, text: str, state: str = "off") -> None:
         self._watch_lbl.setText(text)
@@ -1099,22 +1231,15 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         try:
             self._compact_layout = compact
             if compact:
-                self._wide_split_sizes = (self._main_split.sizes(), self._plots_split.sizes())
-
-            orientation = QtCore.Qt.Vertical if compact else QtCore.Qt.Horizontal
-            self._main_split.setOrientation(orientation)
-            self._main_split.insertWidget(0 if compact else 1, self._plots_split)
-            self._plots_split.setOrientation(orientation)
-            (self._plots_split if compact else self._centre_split).addWidget(self._table_card)
-            self._analysis_split.setOrientation(orientation)
-            self._summary_panel.setMaximumWidth(self._body.maximumWidth() if compact else 340)
-            if compact:
-                self._main_split.setSizes([3, 1])
-                self._plots_split.setSizes([2, 2, 1])
+                self._wide_state = self._docks_host.saveState(_LAYOUT_VERSION)
+                self._arrange("stacked")
             else:
-                self._main_split.setSizes(self._wide_split_sizes[0])
-                self._plots_split.setSizes(self._wide_split_sizes[1])
-                self._centre_split.setSizes([500, 190])
+                self._docks_host.setMinimumHeight(0)
+                if self._wide_state is None or not self._docks_host.restoreState(self._wide_state, _LAYOUT_VERSION):
+                    self._arrange("standard")
+                else:
+                    self._panel_sizes = []
+                self._show_available()
             self._body.verticalScrollBar().setValue(0)
         finally:
             self._resizing_layout = False
@@ -1127,6 +1252,11 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         fm.addAction("Open CIT &Specimen…", self._open_cit_specimen)
         fm.addAction("Open &MagIC Directory…", self._open_directory)
         fm.addAction("Load &Demo Dataset", self._load_demo)
+        fm.addSeparator()
+        figures = fm.addMenu("Save &figure")
+        for text, plot in (("&Zijderveld diagram…", self._zij), ("&3D view…", self._vector3d),
+                           ("&Equal-area net…", self._stereo), ("&Intensity decay…", self._int_widget)):
+            figures.addAction(text, plot.menu.save)
         fm.addSeparator()
         fm.addAction("E&xit", QtWidgets.QApplication.quit)
 
@@ -1141,6 +1271,11 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             action.setCheckable(True)
             action.setChecked(mode == "endpoints")
         modes.triggered.connect(self._change_step_labels)
+        view.addSeparator()
+        self._build_layout_menu(view.addMenu("&Layout"))
+        menu = QtWidgets.QMenu(self._layout_btn)
+        self._build_layout_menu(menu)
+        self._layout_btn.setMenu(menu)
 
         hm = mb.addMenu("&Help")
         hm.addAction("Data &Format Help", self._show_format_help)
@@ -1307,10 +1442,6 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
                 self._fit_start.setCurrentIndex(self._fit_end.currentIndex())
         self._update_all()
 
-    def _sync_directional_stack(self) -> None:
-        self._directional_stack.setCurrentIndex(self._view_combo.currentIndex())
-        self._update_all()
-
     def _current_coordinate_system(self) -> str:
         value = self._coord_combo.currentData()
         return value if isinstance(value, str) else self._coord_combo.currentText().lower()
@@ -1473,7 +1604,9 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             "Coordinate views use available recorded directions. RAPID MagIC folders and archives can recover "
             "Specimen and Tilt-corrected directions from verified companion files.\n"
             "Turn on Auto-watch to refresh the plots automatically while files are being updated.\n"
-            "Click a step in the table or in any plot to ring it everywhere.\n"
+            "Click a step in the table or in any plot to ring it everywhere. Right-click a step to start or end the fit there.\n"
+            "Right-click a plot to save it as SVG, PDF or PNG.\n"
+            "Drag a panel by its title to move, tab or float it. Layout brings back hidden panels.\n"
             "The 3D view follows the idea of Ji-In Jung's 3D Zijderveld plot (jiinjung.io). "
             "The plot colours follow PmagPy's interactive figures.\n"
             "Use the fit-range controls to inspect quick PCA lines without opening the heavier PmagPy GUIs.",
@@ -1482,22 +1615,8 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
     def _sync_analysis_panels(self) -> None:
         specimen = self._current_specimen
         self._susceptibility_widget.set_specimen(specimen)
-        susceptibility_index = self._view_combo.findData("susceptibility")
-        if specimen and specimen.susceptibility_points:
-            if susceptibility_index < 0:
-                self._view_combo.addItem("Susceptibility", "susceptibility")
-        elif susceptibility_index >= 0:
-            with QtCore.QSignalBlocker(self._view_combo):
-                if self._view_combo.currentIndex() == susceptibility_index:
-                    self._view_combo.setCurrentIndex(0)
-                self._view_combo.removeItem(susceptibility_index)
-            self._directional_stack.setCurrentIndex(self._view_combo.currentIndex())
-        has_paleointensity = _has_paleointensity_data(self._current_specimen)
-        self._pint_card.setVisible(has_paleointensity)
-        if has_paleointensity:
-            self._analysis_split.setSizes([1, 1])
-        else:
-            self._analysis_split.setSizes([1, 0])
+        self._set_available("susceptibility", bool(specimen and specimen.susceptibility_points))
+        self._set_available("arai", _has_paleointensity_data(specimen))
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -1505,55 +1624,6 @@ def _field_label(text: str) -> QtWidgets.QLabel:
     label = QtWidgets.QLabel(text)
     label.setObjectName("fieldLabel")
     return label
-
-
-def _section_label(text: str) -> QtWidgets.QLabel:
-    label = QtWidgets.QLabel(text)
-    label.setObjectName("sectionTitle")
-    return label
-
-
-def _panel_card(
-    title: str,
-    content: QtWidgets.QWidget,
-    note: str | None = None,
-    *,
-    object_name: str = "card",
-    header_widget: QtWidgets.QWidget | None = None,
-) -> QtWidgets.QFrame:
-    card = QtWidgets.QFrame()
-    card.setObjectName(object_name)
-    has_live_plot = _HAS_PG and bool(
-        content.findChildren(pg.PlotWidget) or content.findChildren(pg.GraphicsLayoutWidget)
-    )
-    if not has_live_plot:
-        apply_glass_shadow(card, blur=24, offset_y=6, alpha=26)
-    layout = QtWidgets.QVBoxLayout(card)
-    layout.setContentsMargins(11, 8, 11, 10)
-    layout.setSpacing(6)
-    header = QtWidgets.QHBoxLayout()
-    header.setContentsMargins(0, 0, 0, 0)
-    header.setSpacing(8)
-    header.addWidget(_section_label(title))
-    if header_widget is None and note:
-        # Wrap on narrow displays so the note never sets the card's minimum width.
-        note_label = QtWidgets.QLabel(note)
-        note_label.setObjectName("cardNote")
-        note_label.setWordWrap(True)
-        note_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
-        header.addWidget(note_label, 1)
-    else:
-        header.addStretch()
-        if header_widget is not None:
-            header.addWidget(header_widget)
-    layout.addLayout(header)
-    if note and header_widget is not None:
-        note_label = QtWidgets.QLabel(note)
-        note_label.setObjectName("cardNote")
-        note_label.setWordWrap(True)
-        layout.addWidget(note_label)
-    layout.addWidget(content, 1)
-    return card
 
 
 def _format_fit_summary(fit) -> str:
@@ -1576,6 +1646,7 @@ def main() -> int:
     set_app_icon(app, _ICON_NAME, assets_dir)
 
     win = ZijderveldWindow()
+    win.restore_layout(QtCore.QSettings("RapidPy", "DataViewer"))
     set_app_icon(win, _ICON_NAME, assets_dir)
     win.show()
     from rapidpy_common.updates import start_module_updates

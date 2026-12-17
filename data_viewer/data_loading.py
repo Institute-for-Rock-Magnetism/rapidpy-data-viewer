@@ -5,7 +5,6 @@ import hashlib
 import json
 import math
 import re
-import sys
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime

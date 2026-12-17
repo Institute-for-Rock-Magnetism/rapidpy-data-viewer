@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import sys
+import tempfile
 import time
 import unittest
 from dataclasses import replace
@@ -18,6 +19,7 @@ from PySide6 import QtCore, QtTest, QtWidgets
 
 from data_viewer.analysis import principal_component_fit, vector_for_step
 from data_viewer.app import ZijderveldWindow, _synthetic_dataset
+from data_viewer.figure import figure_image, save_figure
 from data_viewer.plot3d import CREDIT_URL, VIEWS, Camera, Vector3DWidget, best_fit_plane, to_world
 from data_viewer.plots import IntensityWidget, StereonetWidget, ZijderveldWidget, projection_components, treatment_axis
 from rapidpy_common.data_model import MeasurementStep
@@ -195,14 +197,120 @@ class PlotTests(unittest.TestCase):
         window = ZijderveldWindow()
         self.addCleanup(window.deleteLater)
         window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
-        window._view_combo.setCurrentIndex(1)
         window.show()
+        window._docks["3d"].raise_()
         for width in (420, 800, 1380):
             window.resize(width, 700)
             for _ in range(3):
                 self.app.processEvents()
             plot = window._vector3d
             self.assertLessEqual(plot.view.geometry().bottom(), plot._slider.geometry().top(), width)
+        window.close()
+
+    def test_every_plot_saves_as_vectors(self) -> None:
+        window = ZijderveldWindow()
+        self.addCleanup(window.deleteLater)
+        window._select_step(3)
+        with tempfile.TemporaryDirectory() as directory:
+            for plot in (window._zij._plot, window._vector3d.view, window._stereo, window._int_widget._plot):
+                svg, pdf, png = (Path(directory) / f"figure.{kind}" for kind in ("svg", "pdf", "png"))
+                for path in (svg, pdf, png):
+                    save_figure(plot, path)
+                drawing = svg.read_text(encoding="utf-8")
+                name = plot.accessibleName()
+                self.assertNotIn("<image", drawing, name)
+                self.assertIn("<text", drawing, name)
+                self.assertGreater(drawing.count("<path") + drawing.count("<circle") + drawing.count("<polyline"), 12, name)
+                self.assertTrue(pdf.read_bytes().startswith(b"%PDF"), name)
+                self.assertNotIn(b"/Subtype /Image", pdf.read_bytes(), name)
+                self.assertEqual(figure_image(plot).width(), round(plot.width() * 600 / 96), name)
+                self.assertIn(f'viewBox="0 0 {plot.width()} {plot.height()}"', drawing, name)
+                self.assertGreater(png.stat().st_size, 1000, name)
+            with self.assertRaises(ValueError):
+                save_figure(window._stereo, Path(directory) / "figure.txt")
+
+    def test_the_fit_can_start_and_end_at_a_step_under_the_pointer(self) -> None:
+        window = ZijderveldWindow()
+        self.addCleanup(window.deleteLater)
+        window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+        window.show()
+        self.app.processEvents()
+        window._vector3d.view.grab()
+        window._stereo.grab()
+        where = (
+            (window._vector3d.menu, window._vector3d.view._screen[2]),
+            (window._stereo.menu, window._stereo._points[0]),
+        )
+        for menu, position in where:
+            texts = [action.text() for action in menu.build(position).actions()]
+            self.assertTrue(texts[0].startswith("Start the fit at"), texts)
+            self.assertIn("Save figure…", texts)
+        window._vector3d.menu.build(window._vector3d.view._screen[2]).actions()[0].trigger()
+        self.assertEqual(window._fit_start.currentIndex(), 2)
+        window._vector3d.menu.fit_edge.emit(7, "end")
+        self.assertEqual(window._fit_end.currentIndex(), 7)
+        self.assertEqual(window._vector3d.view.fit_range, range(2, 8))
+        window.close()
+
+    def test_hovering_marks_the_step_in_every_plot(self) -> None:
+        window = ZijderveldWindow()
+        self.addCleanup(window.deleteLater)
+        window._stereo.step_hovered.emit(4)
+        self.assertEqual([window._zij._hovered, window._vector3d.view._hovered, window._stereo._hovered,
+                          window._int_widget._hovered], [4] * 4)
+        window._zij.step_hovered.emit(None)
+        self.assertIsNone(window._vector3d.view._hovered)
+
+    def test_panels_move_hide_and_come_back_as_they_were_left(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            settings = QtCore.QSettings(str(Path(directory) / "viewer.ini"), QtCore.QSettings.Format.IniFormat)
+
+            def opened():
+                window = ZijderveldWindow()
+                self.addCleanup(window.deleteLater)
+                window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+                window.restore_layout(settings)
+                window.resize(1380, 860)
+                window.show()
+                self.app.processEvents()
+                return window
+
+            window = opened()
+            self.assertGreater(len(window._docks_host.tabifiedDockWidgets(window._docks["zijderveld"])), 0)
+            window._arrange("compare")
+            self.app.processEvents()
+            left, right = window._docks["zijderveld"].geometry(), window._docks["3d"].geometry()
+            self.assertLess(left.right(), right.left())
+            self.assertEqual(left.top(), right.top())
+            window._docks["hint"].hide()
+            window._docks["net"].setFloating(True)
+            window.close()
+            self.assertFalse(window._docks["net"].isVisible())  # a floating panel leaves with its window
+
+            again = opened()
+            self.assertTrue(again._docks["hint"].isHidden())
+            self.assertTrue(again._docks["net"].isFloating() and again._docks["net"].isVisible())
+            self.assertNotIn(again._docks["3d"], again._docks_host.tabifiedDockWidgets(again._docks["zijderveld"]))
+            for name in ("standard", "plots", "stacked", "compare", "standard"):
+                again._arrange(name)
+                self.app.processEvents()
+            self.assertFalse(again._docks["hint"].isHidden() or again._docks["net"].isFloating())
+            self.assertTrue(again._docks["arai"].isHidden())  # no paleointensity data loaded
+            again.close()
+
+    def test_a_narrow_window_keeps_the_wide_layout_for_later(self) -> None:
+        window = ZijderveldWindow()
+        self.addCleanup(window.deleteLater)
+        window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+        window.resize(1380, 860)
+        window.show()
+        window._arrange("compare")
+        for width in (600, 1380):
+            window.resize(width, 860)
+            for _ in range(3):
+                self.app.processEvents()
+        left, right = window._docks["zijderveld"].geometry(), window._docks["3d"].geometry()
+        self.assertLess(left.right(), right.left())
         window.close()
 
     def test_the_view_credits_its_source(self) -> None:

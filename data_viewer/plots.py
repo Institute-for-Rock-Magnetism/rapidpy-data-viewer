@@ -19,11 +19,15 @@ try:
     from rapidpy_common.plots import pg
 except ImportError:
     pg = None
+else:
+    # Smooth lines, and markers drawn as shapes at any scale instead of cached bitmaps.
+    pg.setConfigOptions(antialias=True)
 
 from data_viewer.analysis import (
     principal_component_fit, principal_component_segment, stereonet_csd_arcs, vector_for_step,
 )
 from data_viewer.data_loading import MeasurementStep, ViewerSpecimen
+from data_viewer.figure import PlotMenu, draw_text, place_label, set_font
 from rapidpy_common.flow_layout import FlowLayout
 from rapidpy_common.widgets import ContentComboBox
 
@@ -74,7 +78,7 @@ def step_label_indices(count: int, mode: str) -> range | tuple[int, ...]:
 
 
 def dot_radius(error_angle: float, scale_by_csd: bool) -> float:
-    return max(4.0, min(12.0, 4.0 + float(error_angle) * 0.55)) if scale_by_csd else 4.5
+    return max(3.0, min(11.0, 3.0 + float(error_angle) * 0.55)) if scale_by_csd else 3.6
 
 
 def nice_step(span: float, divisions: int = 5) -> float:
@@ -126,8 +130,9 @@ def style_plot(plot, *, x_label: str = "", y_label: str = "") -> None:
         item.setLabel("left", y_label, **label)
     item.getAxis("left").enableAutoSIPrefix(False)
     item.getAxis("bottom").enableAutoSIPrefix(False)
-    item.showGrid(x=True, y=True, alpha=0.12)
+    item.showGrid(x=False, y=False)
     plot.setMenuEnabled(False)
+    plot.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
 
 
 def legend_label(*entries: tuple[str, str, str]) -> QtWidgets.QLabel:
@@ -150,13 +155,8 @@ def control_group(*widgets: QtWidgets.QWidget) -> QtWidgets.QWidget:
     return group
 
 
-def plot_frame(widget: QtWidgets.QWidget) -> QtWidgets.QFrame:
-    frame = QtWidgets.QFrame()
-    frame.setObjectName("plotContainer")
-    layout = QtWidgets.QVBoxLayout(frame)
-    layout.setContentsMargins(3, 3, 3, 3)
-    layout.addWidget(widget)
-    return frame
+def ring_item(color: str, width: float, size: float):
+    return pg.ScatterPlotItem(size=size, brush=None, pen=pg.mkPen(color, width=width), useCache=False)
 
 
 class _MissingPlot(QtWidgets.QLabel):
@@ -187,9 +187,10 @@ if pg is not None:
             return view.viewRect() if view is not None else QtCore.QRectF()
 
         def paint(self, painter, _option, _widget):
-            rect, transform = self.boundingRect(), self.deviceTransform()
-            if rect.isEmpty() or transform is None:
+            rect, transform = self.boundingRect(), painter.transform()
+            if rect.isEmpty():
                 return
+            # Device units of whatever is being drawn on: the screen, an SVG or a PDF.
             corner = transform.map(QtCore.QPointF(rect.left(), rect.bottom()))   # y points up in the view
             far = transform.map(QtCore.QPointF(rect.right(), rect.top()))
             left, right = sorted((corner.x(), far.x()))
@@ -200,24 +201,29 @@ if pg is not None:
             painter.resetTransform()
             painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             if spacing > 4:
-                painter.setPen(QtGui.QPen(QtGui.QColor(GRID), 1))
+                painter.setPen(QtGui.QPen(QtGui.QColor(GRID), 0.8))
                 for index in range(math.ceil((left - origin.x()) / spacing), math.floor((right - origin.x()) / spacing) + 1):
                     x = origin.x() + index * spacing
                     painter.drawLine(QtCore.QPointF(x, top), QtCore.QPointF(x, bottom))
                 for index in range(math.ceil((top - origin.y()) / spacing), math.floor((bottom - origin.y()) / spacing) + 1):
                     y = origin.y() + index * spacing
                     painter.drawLine(QtCore.QPointF(left, y), QtCore.QPointF(right, y))
-            painter.setPen(QtGui.QPen(QtGui.QColor(INK), 1.1))
+            painter.setPen(QtGui.QPen(QtGui.QColor(INK), 0.9))
             on_x, on_y = left <= origin.x() <= right, top <= origin.y() <= bottom
             if on_y:
                 painter.drawLine(QtCore.QPointF(left, origin.y()), QtCore.QPointF(right, origin.y()))
             if on_x:
                 painter.drawLine(QtCore.QPointF(origin.x(), top), QtCore.QPointF(origin.x(), bottom))
-            font = QtGui.QFont(painter.font())
-            font.setPointSizeF(9.0)
-            font.setBold(True)
-            painter.setFont(font)
-            metrics = QtGui.QFontMetricsF(font)
+            if spacing > 4:
+                for index in range(math.ceil((left - origin.x()) / spacing), math.floor((right - origin.x()) / spacing) + 1):
+                    if on_y and index:
+                        x = origin.x() + index * spacing
+                        painter.drawLine(QtCore.QPointF(x, origin.y() - 3), QtCore.QPointF(x, origin.y() + 3))
+                for index in range(math.ceil((top - origin.y()) / spacing), math.floor((bottom - origin.y()) / spacing) + 1):
+                    if on_x and index:
+                        y = origin.y() + index * spacing
+                        painter.drawLine(QtCore.QPointF(origin.x() - 3, y), QtCore.QPointF(origin.x() + 3, y))
+            metrics = set_font(painter, 9.5)
 
             def write(text, x, y, color, right_aligned=False):
                 if right_aligned:
@@ -227,31 +233,30 @@ if pg is not None:
 
             if on_y:
                 above = origin.y() - 5 if origin.y() - top > 18 else origin.y() + metrics.ascent() + 4
-                write(self.names["right"], right - 5, above, TEXT, True)
-                write(self.names["left"], left + 5, above, TEXT)
+                write(self.names["right"], right - 5, above, INK, True)
+                write(self.names["left"], left + 5, above, INK)
             if on_x:
                 flip = right - origin.x() < 70
                 x = origin.x() + (-6 if flip else 6)
-                write(self.names["top"], x, top + metrics.ascent() + 3, TEXT, flip)
+                write(self.names["top"], x, top + metrics.ascent() + 3, INK, flip)
                 write(self.names["horizontal"], x, bottom - metrics.height() - 4, HORIZONTAL, flip)
                 write(self.names["vertical"], x, bottom - 5, VERTICAL, flip)
-            font.setBold(False)
-            font.setPointSizeF(8.0)
-            painter.setFont(font)
-            metrics = QtGui.QFontMetricsF(font)
-            write(f"Grid {tick:.3g}", right - 5, bottom - 5, MUTED, True)
+            metrics = set_font(painter, 8.5)
+            write(f"Tick {tick:.3g}", right - 5, bottom - 5, MUTED, True)
 
 
 class ZijderveldWidget(QtWidgets.QWidget):
     """Orthogonal projections: horizontal in red circles, vertical in blue squares."""
 
     step_selected = QtCore.Signal(int)
+    step_hovered = QtCore.Signal(object)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        self._hovered: int | None = None
         self._specimen: ViewerSpecimen | None = None
         self._coordinate_system = "specimen"
         self._scale_by_csd = False
@@ -259,6 +264,7 @@ class ZijderveldWidget(QtWidgets.QWidget):
         self._include_origin = False
         self._label_mode = "endpoints"
         self._label_items: list = []
+        self._marks = np.empty((0, 2))
         self._selected: int | None = None
         self._view_key = None
         self._points = ([], [], [])
@@ -293,33 +299,36 @@ class ZijderveldWidget(QtWidgets.QWidget):
         self._axes = OriginAxes()
         self._plot.addItem(self._axes, ignoreBounds=True)
         # Keeps the origin in every first view.
-        self._plot.addItem(pg.ScatterPlotItem([0.0], [0.0], size=1, pen=None, brush=pg.mkBrush(0, 0, 0, 0)))
+        self._plot.addItem(pg.ScatterPlotItem([0.0], [0.0], size=1, pen=None, brush=pg.mkBrush(0, 0, 0, 0), useCache=False))
 
-        def line(color, width=1.2, alpha=110):
+        def line(color, width=1.0, alpha=120):
             shade = QtGui.QColor(color)
             shade.setAlpha(alpha)
             return self._plot.plot([], [], pen=pg.mkPen(shade, width=width))
 
         self._horiz_line, self._vert_line = line(HORIZONTAL), line(VERTICAL)
-        self._fit_line, self._fit_line_v = line(FIT, 2.6, 255), line(FIT, 2.6, 255)
+        self._fit_line, self._fit_line_v = line(FIT, 1.7, 255), line(FIT, 1.7, 255)
         self._heads = []
 
         def points(symbol, color):
-            item = pg.ScatterPlotItem(symbol=symbol, pen=pg.mkPen(PAPER, width=0.8), brush=pg.mkBrush(color), size=9,
-                                      hoverable=True, hoverPen=pg.mkPen(RING, width=1.6), tip=self._tip)
+            item = pg.ScatterPlotItem(symbol=symbol, pen=pg.mkPen(PAPER, width=0.6), brush=pg.mkBrush(color), size=7,
+                                      hoverable=True, tip=self._tip, useCache=False)
             item.sigClicked.connect(self._clicked)
+            item.sigHovered.connect(self._hover)
             self._plot.addItem(item)
             return item
 
         self._horiz_pts, self._vert_pts = points("o", HORIZONTAL), points("s", VERTICAL)
-        self._bounds = pg.ScatterPlotItem(size=16, brush=None, pen=pg.mkPen(FIT, width=2.2))
-        self._halo = pg.ScatterPlotItem(size=17, brush=None, pen=pg.mkPen(PAPER, width=5))
-        self._ring = pg.ScatterPlotItem(size=17, brush=None, pen=pg.mkPen(RING, width=2))
-        for item in (self._bounds, self._halo, self._ring):
+        self._bounds = ring_item(FIT, 1.3, 13)
+        self._halo, self._ring = ring_item(PAPER, 3.6, 14), ring_item(RING, 1.4, 14)
+        self._hover_ring = ring_item(RING, 1.0, 14)
+        for item in (self._bounds, self._halo, self._hover_ring, self._ring):
             self._plot.addItem(item)
-        self._plot.getViewBox().sigTransformChanged.connect(self._declutter_labels)
+        self._plot.getViewBox().sigTransformChanged.connect(self._place_labels)
         self._plot.scene().sigMouseClicked.connect(self._reset_on_double_click)
-        layout.addWidget(plot_frame(self._plot), 1)
+        self.menu = PlotMenu(self._plot, "Zijderveld diagram", self._step_at,
+                             lambda index: self._specimen.steps[index].demag_label, self._plot.getViewBox().enableAutoRange)
+        layout.addWidget(self._plot, 1)
 
     def set_specimen(self, specimen: ViewerSpecimen | None, coordinate_system: str, scale_by_csd: bool,
                      fit_steps: list[MeasurementStep], include_origin: bool) -> None:
@@ -346,19 +355,41 @@ class ZijderveldWidget(QtWidgets.QWidget):
         if len(points):
             self.step_selected.emit(int(points[0].data()))
 
+    def _hover(self, _item, points, *_event) -> None:
+        index = int(points[0].data()) if len(points) else None
+        if index != self._hovered:
+            self.step_hovered.emit(index)
+
+    def hover_step(self, index: int | None) -> None:
+        self._hovered = index
+        if pg is not None:
+            self._draw_ring()
+
+    def _step_at(self, position: QtCore.QPointF) -> int | None:
+        view = self._plot.getViewBox()
+        x, horizontal, vertical = self._points
+        near = []
+        for index in range(len(x)):
+            for y in (horizontal[index], vertical[index]):
+                if math.isfinite(x[index]) and math.isfinite(y):
+                    spot = self._plot.mapFromScene(view.mapViewToScene(QtCore.QPointF(x[index], y)))
+                    near.append((QtCore.QLineF(position, QtCore.QPointF(spot)).length(), index))
+        best = min(near, default=(99.0, 0))
+        return best[1] if best[0] <= 9 else None
+
     def _reset_on_double_click(self, event) -> None:
         if event.double():
             self._plot.getViewBox().enableAutoRange()
+        elif event.button() == QtCore.Qt.MouseButton.RightButton:
+            event.accept()
+            self.menu.show(QtCore.QPointF(self._plot.mapFromScene(event.scenePos())))
 
     def _draw_ring(self) -> None:
         x, horizontal, vertical = self._points
-        marked = self._selected is not None and 0 <= self._selected < len(x)
-        for item in (self._halo, self._ring):
-            if marked:
-                i = self._selected
-                item.setData([x[i], x[i]], [horizontal[i], vertical[i]])
-            else:
-                item.setData([], [])
+        for i, items in ((self._selected, (self._halo, self._ring)), (self._hovered, (self._hover_ring,))):
+            marked = i is not None and 0 <= i < len(x)
+            for item in items:
+                item.setData([x[i], x[i]] if marked else [], [horizontal[i], vertical[i]] if marked else [])
 
     def _update_plot(self) -> None:
         if pg is None:
@@ -382,8 +413,8 @@ class ZijderveldWidget(QtWidgets.QWidget):
         sizes = [dot_radius(step.error_angle, self._scale_by_csd) * 2 for step in steps]
         self._horiz_line.setData(x, horizontal)
         self._vert_line.setData(x, vertical)
-        self._horiz_pts.setData(x, horizontal, size=sizes or 9, data=list(range(len(x))))
-        self._vert_pts.setData(x, vertical, size=sizes or 9, data=list(range(len(x))))
+        self._horiz_pts.setData(x, horizontal, size=sizes or 7, data=list(range(len(x))))
+        self._vert_pts.setData(x, vertical, size=[size * 0.9 for size in sizes] or 7, data=list(range(len(x))))
         self._draw_fit(projection, steps)
         self._draw_ring()
         self._draw_labels(steps, x, horizontal, vertical)
@@ -409,7 +440,7 @@ class ZijderveldWidget(QtWidgets.QWidget):
             line.setData([start[0], end[0]], [start[column], end[column]])
             dx, dy = end[0] - start[0], end[column] - start[column]
             if math.hypot(dx, dy) > 0:
-                head = pg.ArrowItem(angle=180 - math.degrees(math.atan2(dy, dx)), headLen=13, tipAngle=34,
+                head = pg.ArrowItem(angle=180 - math.degrees(math.atan2(dy, dx)), headLen=11, tipAngle=26, baseAngle=12,
                                     pen=None, brush=pg.mkBrush(FIT))
                 head.setPos(end[0], end[column])
                 self._plot.addItem(head, ignoreBounds=True)
@@ -419,42 +450,39 @@ class ZijderveldWidget(QtWidgets.QWidget):
         self._bounds.setData([edge[0] for edge in edges for _ in (1, 2)], [edge[i] for edge in edges for i in (1, 2)])
 
     def _draw_labels(self, steps, x, horizontal, vertical) -> None:
-        if not steps:
-            return
-        xs, ys = ([value for value in values if math.isfinite(value)] for values in (x + [0.0], horizontal + vertical + [0.0]))
-        pad = max(max(xs) - min(xs), max(ys) - min(ys), 1e-12) * 0.018
+        self._marks = np.array([(x[i], y[i]) for y in (horizontal, vertical) for i in range(len(steps))
+                                if math.isfinite(x[i])]).reshape(-1, 2)
         for index in step_label_indices(len(steps), self._label_mode):
             if not math.isfinite(x[index]):
                 continue
-            # Vertical points carry the label, as in PmagPy. Keep it off the axis the point sits beside.
-            left = x[index] < 0
-            label = pg.TextItem(steps[index].demag_label, color=MUTED, anchor=(1.0 if left else 0.0, 0.5),
-                                fill=pg.mkBrush(255, 255, 255, 190))
-            label.setPos(x[index] + (-pad if left else pad), vertical[index])
+            label = pg.TextItem(steps[index].demag_label, color=MUTED)
+            label.point = QtCore.QPointF(x[index], vertical[index])  # the vertical point carries it, as in PmagPy
+            label.setPos(label.point)
             label.setZValue(-1)  # behind the data
             self._plot.addItem(label, ignoreBounds=True)
             self._label_items.append(label)
-        self._declutter_labels()
+        self._place_labels()
 
-    def _declutter_labels(self, *_event) -> None:
-        """Hide labels that would cover an earlier one. Zooming in brings them back."""
-        view, shown = self._plot.getViewBox(), []
+    def _place_labels(self, *_event) -> None:
+        """Put each label clear of the data, and hide those with no room. Zooming in brings them back."""
+        if not self._label_items:
+            return
+        view, taken = self._plot.getViewBox(), []
+        marks = np.array([(point.x(), point.y()) for point in (view.mapFromView(QtCore.QPointF(*mark)) for mark in self._marks)])
         # The last step matters most, then the first, then the rest in order.
-        for label in (self._label_items[-1:] + self._label_items[:-1]):
-            size, anchor = label.boundingRect(), label.anchor
-            spot = view.mapViewToScene(label.pos())
-            rect = QtCore.QRectF(spot.x() - anchor.x() * size.width(), spot.y() - size.height() / 2,
-                                 size.width(), size.height()).adjusted(0, 3, 0, -3)
-            clear = not any(rect.intersects(other) for other in shown)
-            label.setVisible(clear)
-            if clear:
-                shown.append(rect)
+        for label in self._label_items[-1:] + self._label_items[:-1]:
+            rect = place_label(view.mapFromView(label.point), label.boundingRect().size(), marks, taken, view.rect())
+            label.setVisible(rect is not None)
+            if rect is not None:
+                label.setPos(view.mapToView(rect.topLeft()))
+                taken.append(rect.adjusted(0, 3, 0, -3))
 
 
 class StereonetWidget(QtWidgets.QWidget):
-    """Lambert equal-area net. Filled symbols point down and open ones point up."""
+    """Lambert equal-area net with PmagPy's ticks. Filled symbols point down and open ones point up."""
 
     step_selected = QtCore.Signal(int)
+    step_hovered = QtCore.Signal(object)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -469,7 +497,13 @@ class StereonetWidget(QtWidgets.QWidget):
         self._fit_range = range(0)
         self._fit_direction: tuple[float, float] | None = None
         self._selected: int | None = None
+        self._hovered: int | None = None
         self._points: list[QtCore.QPointF] = []
+        self._zoom, self._pan = 1.0, QtCore.QPointF()
+        self._drag: tuple[QtCore.QPointF, QtCore.QPointF] | None = None
+        self._moved = False
+        self.menu = PlotMenu(self, "equal-area net", self._nearest,
+                             lambda index: self._specimen.steps[index].demag_label, self.reset_view)
 
     def set_specimen(self, specimen: ViewerSpecimen | None, coordinate_system: str, scale_by_csd: bool,
                      fit_range: range = range(0), fit_direction: tuple[float, float] | None = None) -> None:
@@ -491,65 +525,106 @@ class StereonetWidget(QtWidgets.QWidget):
         self._selected = index
         self.update()
 
+    def hover_step(self, index: int | None) -> None:
+        if index != self._hovered:
+            self._hovered = index
+            self.update()
+
+    def reset_view(self) -> None:
+        self._zoom, self._pan = 1.0, QtCore.QPointF()
+        self.update()
+
     def _nearest(self, position: QtCore.QPointF) -> int | None:
         found = min(((QtCore.QLineF(position, point).length(), -i) for i, point in enumerate(self._points)),
                     default=(99.0, 0))
-        return -found[1] if found[0] <= 10 else None
+        return -found[1] if found[0] <= 9 else None
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
-        index = self._nearest(event.position())
-        if index is not None:
-            self.step_selected.emit(index)
-        super().mousePressEvent(event)
+        if event.button() == QtCore.Qt.MouseButton.RightButton:
+            self.menu.show(event.position())
+        else:
+            self._drag, self._moved = (event.position(), QtCore.QPointF(self._pan)), False
 
     def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._drag is not None:
+            moved = event.position() - self._drag[0]
+            if self._zoom > 1.0 and (self._moved or moved.manhattanLength() > 4):
+                self._moved = True
+                self._pan = self._drag[1] + moved
+                self.update()
+            return
         index = self._nearest(event.position())
         self.setToolTip(step_text(self._specimen.steps[index], self._coordinate_system)
                         if index is not None and self._specimen else "")
-        super().mouseMoveEvent(event)
+        if index != self._hovered:
+            self.step_hovered.emit(index)
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._drag is not None and not self._moved:
+            index = self._nearest(event.position())
+            if index is not None:
+                self.step_selected.emit(index)
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, _event: QtGui.QMouseEvent) -> None:
+        self.reset_view()
+
+    def leaveEvent(self, event: QtCore.QEvent) -> None:
+        self.step_hovered.emit(None)
+        super().leaveEvent(event)
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        zoom = max(1.0, min(30.0, self._zoom * 1.0015 ** event.angleDelta().y()))
+        ratio = zoom / self._zoom
+        offset = event.position() - QtCore.QPointF(self.width() / 2, self.height() / 2)
+        self._pan = self._pan * ratio + offset * (1 - ratio) if zoom > 1.0 else QtCore.QPointF()
+        self._zoom = zoom
+        self.update()
+        event.accept()
 
     def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter = QtGui.QPainter(self)
+        self.draw(painter)
+        painter.end()
+
+    def draw(self, p: QtGui.QPainter) -> None:
+        p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.TextAntialiasing)
         width, height = float(self.width()), float(self.height())
-        p.setPen(QtGui.QPen(QtGui.QColor(FRAME), 1.0))
-        p.setBrush(QtGui.QColor(PAPER))
-        p.drawRoundedRect(QtCore.QRectF(0.5, 0.5, width - 1.0, height - 1.0), 8.0, 8.0)
-        r = max(30.0, min(width - 44.0, height - 40.0) / 2.0)
-        cx, cy = width / 2.0, height / 2.0
+        p.fillRect(QtCore.QRectF(0, 0, width, height), QtGui.QColor(PAPER))
+        r = max(30.0, min(width - 52.0, height - 46.0) / 2.0) * self._zoom
+        cx, cy = width / 2.0 + self._pan.x(), height / 2.0 + self._pan.y()
 
         def at(x, y):
             return QtCore.QPointF(cx + x * r, cy - y * r)
 
-        p.setPen(QtGui.QPen(QtGui.QColor(GRID), 1.0))
         p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-        for inc in (30.0, 60.0):
-            ring = equal_area(0.0, inc)[1] * r
-            p.drawEllipse(QtCore.QPointF(cx, cy), ring, ring)
-        p.setPen(QtGui.QPen(QtGui.QColor(INK), 1.2))
+        p.setPen(QtGui.QPen(QtGui.QColor(INK), 1.0))
         p.drawEllipse(QtCore.QPointF(cx, cy), r, r)
-        for angle in range(0, 360, 10):
-            inner = 1 - (6.0 if angle % 30 == 0 else 3.0) / r
-            x, y = math.sin(math.radians(angle)), math.cos(math.radians(angle))
-            p.drawLine(at(x * inner, y * inner), at(x, y))
-        p.drawLine(at(-.025, 0), at(.025, 0))
-        p.drawLine(at(0, -.025), at(0, .025))
-        font = p.font()
-        font.setPointSizeF(9.0)
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(QtGui.QColor(TEXT))
+        # PmagPy's net (pmagplotlib.plot_net): a tick every 10 degrees of declination around the rim, 3 degrees
+        # long, and a cross every 10 degrees of inclination along the four axes.
+        p.setPen(QtGui.QPen(QtGui.QColor(INK), 0.8))
+        for dec in range(0, 360, 10):
+            p.drawLine(at(*equal_area(dec, 0)), at(*equal_area(dec, 3)))
+        for dec in (0, 90, 180, 270):
+            for inc in range(10, 90, 10):
+                self._cross(p, at(*equal_area(dec, inc)))
+        self._cross(p, at(0, 0))
+        set_font(p, 9.5)
         names = axis_names(self._coordinate_system)
         for text, x, y in ((names["n"], 0, 1), (names["e"], 1, 0), (names["s"], 0, -1), (names["w"], -1, 0)):
-            centre = at(x, y) + QtCore.QPointF(x * 13.0, -y * 10.0)
-            p.drawText(QtCore.QRectF(centre.x() - 16, centre.y() - 9, 32, 18), QtCore.Qt.AlignmentFlag.AlignCenter, text)
+            centre = at(x, y) + QtCore.QPointF(x * 14.0, -y * 11.0)
+            draw_text(p, QtCore.QRectF(centre.x() - 16, centre.y() - 9, 32, 18), text, INK)
         self._points = []
         if self._specimen and self._specimen.steps:
-            self._paint_steps(p, at)
-        self._paint_legend(p, height)
-        p.end()
+            self._draw_steps(p, at)
+        self._draw_legend(p, height)
 
-    def _paint_steps(self, p, at) -> None:
+    @staticmethod
+    def _cross(p, centre, size: float = 2.6) -> None:
+        p.drawLine(centre - QtCore.QPointF(size, 0), centre + QtCore.QPointF(size, 0))
+        p.drawLine(centre - QtCore.QPointF(0, size), centre + QtCore.QPointF(0, size))
+
+    def _draw_steps(self, p, at) -> None:
         points = []
         for step in self._specimen.steps:
             vector = vector_for_step(step, self._coordinate_system)
@@ -560,11 +635,11 @@ class StereonetWidget(QtWidgets.QWidget):
             if self._show_csd and measured:
                 p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
                 for lower, arc in stereonet_csd_arcs(dec, inc, step.error_angle):
-                    p.setPen(QtGui.QPen(QtGui.QColor(AXIS), 1.1, QtCore.Qt.PenStyle.SolidLine if lower
+                    p.setPen(QtGui.QPen(QtGui.QColor(AXIS), 0.8, QtCore.Qt.PenStyle.SolidLine if lower
                                         else QtCore.Qt.PenStyle.DashLine))
                     p.drawPolyline(QtGui.QPolygonF([at(x, y) for x, y in arc]))
         self._points = [point for point, *_ in points]
-        p.setPen(QtGui.QPen(QtGui.QColor(AXIS), 1.0))
+        p.setPen(QtGui.QPen(QtGui.QColor(AXIS), 0.8))
         path = [point for point in points if point[3]]
         for (start, _, start_lower, _), (end, _, end_lower, _) in zip(path, path[1:]):
             if start_lower == end_lower:
@@ -573,7 +648,7 @@ class StereonetWidget(QtWidgets.QWidget):
             if not measured:
                 continue
             color = QtGui.QColor(FIT if index in self._fit_range else INK)
-            p.setPen(QtGui.QPen(QtGui.QColor(PAPER) if lower else color, 0.8 if lower else 1.6))
+            p.setPen(QtGui.QPen(QtGui.QColor(PAPER) if lower else color, 0.7 if lower else 1.2))
             p.setBrush(color if lower else QtGui.QColor(PAPER))
             radius = dot_radius(step.error_angle, self._scale_by_csd)
             p.drawEllipse(point, radius, radius)
@@ -581,58 +656,53 @@ class StereonetWidget(QtWidgets.QWidget):
             dec, inc = self._fit_direction
             star, centre = QtGui.QPolygonF(), at(*equal_area(dec, inc))
             for i in range(10):
-                radius, angle = (10.0 if i % 2 == 0 else 4.2), math.radians(36 * i)
+                radius, angle = (8.0 if i % 2 == 0 else 3.2), math.radians(36 * i)
                 star.append(centre + QtCore.QPointF(radius * math.sin(angle), -radius * math.cos(angle)))
-            p.setPen(QtGui.QPen(QtGui.QColor(INK if inc >= 0 else FIT), 1.0 if inc >= 0 else 1.8))
+            p.setPen(QtGui.QPen(QtGui.QColor(PAPER if inc >= 0 else FIT), 0.9 if inc >= 0 else 1.3))
             p.setBrush(QtGui.QColor(FIT if inc >= 0 else PAPER))
             p.drawPolygon(star)
-        if self._selected is not None and 0 <= self._selected < len(points):
-            p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-            for color, size in ((PAPER, 5.0), (RING, 2.0)):
-                p.setPen(QtGui.QPen(QtGui.QColor(color), size))
-                p.drawEllipse(points[self._selected][0], 8.5, 8.5)
-        font = p.font()
-        font.setPointSizeF(8.0)
-        font.setBold(False)
-        p.setFont(font)
-        metrics = QtGui.QFontMetricsF(font)
-        for order, index in enumerate(step_label_indices(len(points), self._label_mode)):
+        p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        for index, width in ((self._hovered, 1.0), (self._selected, 1.4)):
+            if index is not None and 0 <= index < len(points) and points[index][3]:
+                p.setPen(QtGui.QPen(QtGui.QColor(PAPER), width + 2.4))
+                p.drawEllipse(points[index][0], 7.0, 7.0)
+                p.setPen(QtGui.QPen(QtGui.QColor(RING), width))
+                p.drawEllipse(points[index][0], 7.0, 7.0)
+        metrics = set_font(p, 8.5)
+        taken: list[QtCore.QRectF] = []
+        shown = list(step_label_indices(len(points), self._label_mode))
+        marks = np.array([(point.x(), point.y()) for point in self._points])
+        for index in shown[-1:] + shown[:-1]:
             point, step, _, measured = points[index]
-            if not measured:
+            rect = place_label(point, QtCore.QSizeF(metrics.size(0, step.demag_label)), marks, taken,
+                               QtCore.QRectF(self.rect())) if measured else None
+            if rect is None:
                 continue
-            size = metrics.size(0, step.demag_label)
-            # The first label goes outward and the last one inward, so a tight cluster keeps both readable.
-            outward = 1 if point.x() > at(0, 0).x() else -1
-            side = outward if order == 0 else -outward
-            x = point.x() + 13 * side - (size.width() if side < 0 else 0)
-            rect = QtCore.QRectF(x, point.y() - size.height() * 0.5, size.width(), size.height())
-            p.fillRect(rect, QtGui.QColor(255, 255, 255, 190))
-            p.setPen(QtGui.QColor(MUTED))
-            p.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, step.demag_label)
+            taken.append(rect)
+            draw_text(p, rect, step.demag_label, MUTED, halo=True)
 
-    def _paint_legend(self, p, height) -> None:
-        font = p.font()
-        font.setPointSizeF(8.0)
-        font.setBold(False)
-        p.setFont(font)
+    def _draw_legend(self, p, height) -> None:
+        set_font(p, 8.5)
         for row, (text, filled) in enumerate((("Down", True), ("Up", False))):
-            y = height - 24.0 + row * 14.0
-            p.setPen(QtGui.QPen(QtGui.QColor(INK), 1.4))
+            y = height - 25.0 + row * 14.0
+            p.setPen(QtGui.QPen(QtGui.QColor(INK), 1.0))
             p.setBrush(QtGui.QColor(INK if filled else PAPER))
-            p.drawEllipse(QtCore.QPointF(13.0, y), 3.6, 3.6)
-            p.setPen(QtGui.QColor(MUTED))
-            p.drawText(QtCore.QPointF(21.0, y + 4.0), text)
+            p.drawEllipse(QtCore.QPointF(13.0, y), 3.0, 3.0)
+            draw_text(p, QtCore.QRectF(21.0, y - 8, 60, 16), text, MUTED,
+                      align=QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter)
 
 
 class IntensityWidget(QtWidgets.QWidget):
     """Moment left after each treatment, as a fraction of the first recorded step."""
 
     step_selected = QtCore.Signal(int)
+    step_hovered = QtCore.Signal(object)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self._hovered: int | None = None
         self._selected: int | None = None
         self._labels: list[str] = []
         self._data: tuple[list[float], list[float]] = ([], [])
@@ -644,15 +714,18 @@ class IntensityWidget(QtWidgets.QWidget):
         self._plot.setAccessibleName("Intensity decay plot")
         style_plot(self._plot, x_label="Step", y_label="M / M₀")
         self._plot.getPlotItem().setMouseEnabled(x=False, y=False)
-        self._curve = self._plot.plot([], [], pen=pg.mkPen(MUTED, width=1.2))
-        self._pts = pg.ScatterPlotItem(size=8, pen=pg.mkPen(PAPER, width=0.8), hoverable=True,
-                                       hoverPen=pg.mkPen(RING, width=1.6), tip=self._tip)
+        self._curve = self._plot.plot([], [], pen=pg.mkPen(MUTED, width=1.0))
+        self._pts = pg.ScatterPlotItem(size=7, pen=pg.mkPen(PAPER, width=0.6), hoverable=True, tip=self._tip,
+                                       useCache=False)
         self._pts.sigClicked.connect(self._clicked)
-        self._halo = pg.ScatterPlotItem(size=15, brush=None, pen=pg.mkPen(PAPER, width=5))
-        self._ring = pg.ScatterPlotItem(size=15, brush=None, pen=pg.mkPen(RING, width=2))
-        for item in (self._pts, self._halo, self._ring):
+        self._pts.sigHovered.connect(self._hover)
+        self._halo, self._ring = ring_item(PAPER, 3.6, 14), ring_item(RING, 1.4, 14)
+        self._hover_ring = ring_item(RING, 1.0, 14)
+        for item in (self._pts, self._halo, self._hover_ring, self._ring):
             self._plot.addItem(item)
-        layout.addWidget(plot_frame(self._plot), 1)
+        self.menu = PlotMenu(self._plot, "intensity decay", self._step_at, lambda index: self._labels[index], None)
+        self._plot.scene().sigMouseClicked.connect(self._open_menu)
+        layout.addWidget(self._plot, 1)
 
     def set_specimen(self, specimen: ViewerSpecimen | None, first_step: int = 0, fit_range: range = range(0),
                      reference: float | None = None) -> None:
@@ -693,8 +766,32 @@ class IntensityWidget(QtWidgets.QWidget):
         if len(points):
             self.step_selected.emit(int(points[0].data()))
 
+    def _hover(self, _item, points, *_event) -> None:
+        index = int(points[0].data()) if len(points) else None
+        if index != self._hovered:
+            self.step_hovered.emit(index)
+
+    def hover_step(self, index: int | None) -> None:
+        self._hovered = index
+        if pg is not None:
+            self._draw_ring()
+
+    def _step_at(self, position: QtCore.QPointF) -> int | None:
+        view, best = self._plot.getViewBox(), (99.0, 0)
+        for index, (x, y) in enumerate(zip(*self._data)):
+            if math.isfinite(y):
+                spot = QtCore.QPointF(self._plot.mapFromScene(view.mapViewToScene(QtCore.QPointF(x, y))))
+                best = min(best, (QtCore.QLineF(position, spot).length(), index))
+        return best[1] if best[0] <= 9 else None
+
+    def _open_menu(self, event) -> None:
+        if event.button() == QtCore.Qt.MouseButton.RightButton:
+            event.accept()
+            self.menu.show(QtCore.QPointF(self._plot.mapFromScene(event.scenePos())))
+
     def _draw_ring(self) -> None:
         x, y = self._data
-        marked = self._selected is not None and 0 <= self._selected < len(x)
-        for item in (self._halo, self._ring):
-            item.setData([x[self._selected]], [y[self._selected]]) if marked else item.setData([], [])
+        for i, items in ((self._selected, (self._halo, self._ring)), (self._hovered, (self._hover_ring,))):
+            marked = i is not None and 0 <= i < len(x)
+            for item in items:
+                item.setData([x[i]] if marked else [], [y[i]] if marked else [])

@@ -16,18 +16,20 @@ This module now supports:
 - a lightweight directional workspace with:
   - 2D Zijderveld diagram with the VB6 N–S and E–W projections: horizontal component in red circles, vertical in blue squares, the fitted line in teal on both with an arrow along the fitted direction
   - 3D Zijderveld diagram: the path stands in a box and casts the same red and blue plots on its floor and walls (see below)
-  - equal-area stereonet with the fit window and the fitted direction marked
+  - equal-area stereonet with PmagPy's ticks, the fit window and the fitted direction marked
   - intensity decay as M/M₀ against AF field or temperature, or against step number when treatments are mixed
   - one selected step, ringed in every plot and in the table; click it anywhere
   - moment susceptibility from RMG sidecars in CIT, MagIC, and RAPID archives, with measurement-order, AF field, and temperature views where supported by the readings
   - Arai-style paleointensity tab for IZZI / Thellier-style labels
 - a quick next-step hint panel that suggests the next AF field, thermal step, or IZZI temperature pair and explains why
 - optional scaling of point size by measurement CSD so noisier points are visually obvious
+- panels that can be moved, resized, tabbed, floated and hidden, and that stay as you left them
+- figures saved as SVG, PDF or 600 dpi PNG
 - automatic file watching with debounced reloads for `.sam`, specimen, RMG, CSV, or `measurements.txt` updates
 
 ## 3D View
 
-Choose **3D view** above the plot.
+Open the **3D view** tab beside **Zijderveld**.
 
 | To | Do |
 | --- | --- |
@@ -36,10 +38,33 @@ Choose **3D view** above the plot.
 | See one 2D component | **From above** is the horizontal component. **Looking N** and **Looking W** are the vertical ones. |
 | Walk through the steps | Use the slider under the plot, or the `,` and `.` keys |
 | Read a step | Click or hover over it. Dashed lines join it to its shadows. |
-| Change the colours | By step order, by fit window, or by up and down |
+| Change the colours | By step order, by moment left, by fit window, or by up and down |
 | Show or hide parts | **Show**: shadows, fit line, best-fit plane, guide lines, wall grid |
 
 The 3D view needs no graphics driver and works offline.
+
+## Working With The Plots
+
+- Click a step to ring it in every plot and in the table. Pointing at a step marks it in every plot too.
+- Right-click a step, in a plot or in the table, to start or end the fit there.
+- Scroll to zoom and drag to move the 2D plots and the net. Double-click the net to reset it.
+- Right-click a plot to save it as SVG, PDF or 600 dpi PNG, or to copy it. **File → Save figure** does the same. SVG and PDF files hold lines and text, so they stay sharp at any size and can be edited.
+
+The equal-area net carries PmagPy's ticks: every 10° of declination on the rim and every 10° of inclination along the axes.
+
+## Panels
+
+Every plot, list and table is its own panel.
+
+| To | Do |
+| --- | --- |
+| Move a panel | Drag its title. Drop it beside another panel, or on top of it to make tabs. |
+| Resize | Drag the gap between panels |
+| Float or hide | Use the buttons in its title |
+| Bring one back | **Layout → Show panels** |
+| Start from a ready layout | **Layout → Standard**, **2D and 3D side by side**, **Plots only** or **Single column** |
+
+The viewer opens with the panels as you left them. A narrow window stacks them in one column, and your own layout returns when you widen it.
 
 ## Credits
 
@@ -97,7 +122,6 @@ Partially completed.
 Still to do.
 
 - Improve MagIC IZZI parsing when treatment metadata is richer than the measurement name.
-- Set the fit range by picking points in the 2D and 3D views. Picking selects a step today.
 - Add more `demag_gui`-style interpretation summaries such as anchored / unanchored line options, great-circle quicklook, and additional fit diagnostics.
 - Add better paleointensity checks such as pTRM check highlighting and alteration warnings.
 
@@ -147,4 +171,5 @@ The current implementation is covered by focused unit tests for:
 - IZZI paleointensity quicklook generation
 - PCA fit calculation
 - plot geometry, 3D views, step selection and unusual readings
+- vector figure export, fit limits picked from a plot, and panel layouts
 - rule-based next-step suggestions
