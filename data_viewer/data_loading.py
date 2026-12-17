@@ -329,10 +329,10 @@ def _restore_cit_frames(root, archive, index, specimen, name, evidence, legacy_a
         _, original = parse_specimen(data, specimen.name, validate_format=True)
     except (KeyError, OSError, ValueError):
         return
+    # The sample file labels fields in gauss and MagIC names use RAPID's mT labels, so match rows by time.
     if len(original) != len(evidence) or any(
-        saved.demag_label != step.demag_label or not stamp
-        or stamp.replace("T", " ", 1) != saved.timestamp.strftime("%Y-%m-%d %H:%M:%S")
-        for saved, step, (stamp, _) in zip(original, specimen.steps, evidence)
+        not stamp or stamp.replace("T", " ", 1) != saved.timestamp.strftime("%Y-%m-%d %H:%M:%S")
+        for saved, (stamp, _) in zip(original, evidence)
     ):
         return
     for saved, step in zip(original, specimen.steps):
@@ -495,6 +495,7 @@ def _measurement_row_to_step(row: dict[str, str], specimen_name: str) -> Measure
         sdz=mz,
         operator=row.get("analysts", "").strip()[:8],
         timestamp=timestamp,
+        ac_field_t=_to_float(row.get("treat_ac_field")) or None,
     )
 
 
