@@ -25,13 +25,14 @@ except ImportError:
     _HAS_PG = False
 
 from data_viewer.analysis import (
-    next_step_suggestion, principal_component_fit, principal_component_segment, stereonet_csd_arcs,
-    summarize_paleointensity, vector_for_step,
+    next_step_suggestion, principal_component_fit, summarize_paleointensity, vector_for_step,
 )
 from data_viewer.data_loading import (
     MeasurementStep, SpecimenMeta, SusceptibilityPoint, ViewerDataset, ViewerSpecimen,
     load_cit_specimen, load_input, load_magic_directory, watch_paths_for_dataset,
 )
+from data_viewer.plot3d import Vector3DWidget
+from data_viewer.plots import IntensityWidget, StereonetWidget, ZijderveldWidget, control_group, direction_of
 from rapidpy_common.flow_layout import FlowLayout
 from rapidpy_common.glass import (
     GLASS,
@@ -48,7 +49,6 @@ _COMPACT_VIEW_WIDTH = 850
 _PLOT_BG = "#FFFDF9"
 _PLOT_AXIS = "#5F5154"
 _PLOT_INK = GLASS.ink
-_PLOT_ZERO_PEN = "#DDD0CE"
 _ICON_NAME = "data_viewer_icon.png"
 
 
@@ -214,6 +214,46 @@ QMainWindow#dataViewerWindow QWidget#glassBackdrop QFrame#plotContainer {{
     background: {_PLOT_BG};
     border: 1px solid rgba(122, 2, 25, 0.15);
     border-radius: 10px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#plotLegend,
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#stepReadout {{
+    color: #374151;
+    font-size: 11.5px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QToolButton#viewButton {{
+    background: #ffffff;
+    border: 1px solid #d0d4da;
+    border-radius: 7px;
+    padding: 4px 9px;
+    color: #374151;
+    font-size: 11.5px;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QToolButton#viewButton:hover {{
+    border-color: {GLASS.maroon};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QToolButton#viewButton:checked {{
+    background: {GLASS.maroon};
+    border-color: {GLASS.maroon_dark};
+    color: #ffffff;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QToolButton#viewButton::menu-indicator {{
+    image: none;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QSlider::groove:horizontal {{
+    height: 4px;
+    border-radius: 2px;
+    background: #d0d4da;
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QSlider::sub-page:horizontal {{
+    border-radius: 2px;
+    background: {GLASS.maroon};
+}}
+QMainWindow#dataViewerWindow QWidget#glassBackdrop QSlider::handle:horizontal {{
+    width: 13px;
+    margin: -5px 0;
+    border-radius: 6px;
+    background: {GLASS.maroon};
+    border: 1px solid #ffffff;
 }}
 QMainWindow#dataViewerWindow QWidget#glassBackdrop QLabel#sectionTitle {{
     color: {GLASS.maroon_dark};
@@ -485,590 +525,14 @@ def _synthetic_dataset() -> ViewerDataset:
 
 
 # ── Geometry helpers ──────────────────────────────────────────────────────────
-def _cart_to_inc_dec(vector: np.ndarray) -> tuple[float, float]:
-    n, e, u = float(vector[0]), float(vector[1]), float(vector[2])
-    h = math.hypot(n, e)
-    inc = math.degrees(math.atan2(-u, h))
-    dec = math.degrees(math.atan2(e, n)) % 360.0
-    return inc, dec
-
-
-def _equal_area(inc_deg: float, dec_deg: float) -> tuple[float, float]:
-    inc = math.radians(abs(inc_deg))
-    dec = math.radians(dec_deg)
-    r = math.sqrt(2.0) * math.sin((math.pi / 2.0 - inc) / 2.0)
-    return r * math.sin(dec), r * math.cos(dec)
-
-
-def _orthogonal_projection_components(vector: np.ndarray, projection: str = "ns") -> tuple[float, float, float]:
-    """Return the common abscissa and both ordinates on upward-positive plot axes."""
-    north, east, up = float(vector[0]), float(vector[1]), float(vector[2])
-    if projection == "ew":
-        return north, -east, up
-    return east, north, up
-
-
 def _vector_headers_for_coordinate_system(coordinate_system: str) -> tuple[str, str, str]:
     if coordinate_system == "specimen":
-        return ("X", "Y", "Z")
+        return ("X", "Y", "Z")  # +Z points down the core, as in the CIT files
     return ("North", "East", "Up")
 
 
 def _has_paleointensity_data(specimen: ViewerSpecimen | None) -> bool:
     return bool(specimen and specimen.paleointensity_points)
-
-
-def _step_label_indices(count: int, mode: str) -> range | tuple[int, ...]:
-    if mode == "all":
-        return range(count)
-    if mode == "endpoints" and count:
-        return (0,) if count == 1 else (0, count - 1)
-    return ()
-
-
-# ── Stereonet widget ──────────────────────────────────────────────────────────
-class StereonetWidget(QtWidgets.QWidget):
-    """Lambert equal-area stereonet drawn with QPainter."""
-
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setMinimumSize(150, 150)
-        self.setAccessibleName("Equal-area stereonet plot")
-        self._specimen: ViewerSpecimen | None = None
-        self._coordinate_system = "specimen"
-        self._scale_by_csd = False
-        self._show_csd = False
-        self._label_mode = "endpoints"
-
-    def set_specimen(self, specimen: ViewerSpecimen | None, coordinate_system: str, scale_by_csd: bool) -> None:
-        self._specimen = specimen
-        self._coordinate_system = coordinate_system
-        self._scale_by_csd = scale_by_csd
-        self.update()
-
-    def set_show_csd(self, enabled: bool) -> None:
-        self._show_csd = enabled
-        self.update()
-
-    def set_label_mode(self, mode: str) -> None:
-        self._label_mode = mode
-        self.update()
-
-    def paintEvent(self, _e: QtGui.QPaintEvent) -> None:
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.Antialiasing)
-        w, h = float(self.width()), float(self.height())
-
-        # Warm-white plot surface matching other cards
-        frame_rect = QtCore.QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
-        p.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25, 38), 1.0))
-        p.setBrush(QtGui.QBrush(QtGui.QColor(_PLOT_BG)))
-        p.drawRoundedRect(frame_rect, 10.0, 10.0)
-
-        top_pad = 20.0
-        bottom_pad = 28.0
-        side_pad = 22.0
-        avail_w = max(40.0, w - 2.0 * side_pad)
-        avail_h = max(40.0, h - top_pad - bottom_pad)
-        r = min(avail_w, avail_h) / 2.0
-        cx = w / 2.0
-        cy = top_pad + avail_h / 2.0
-
-        # Primitive circle
-        p.setPen(QtGui.QPen(QtGui.QColor("#BFB0B3"), 1.5))
-        p.setBrush(QtGui.QBrush(QtGui.QColor("#FFFFFF")))
-        p.drawEllipse(QtCore.QPointF(cx, cy), r, r)
-
-        # Concentric 30° and 60° equal-area inclination rings
-        ring_pen = QtGui.QPen(QtGui.QColor("#EDE3E0"), 1.0, QtCore.Qt.DotLine)
-        p.setPen(ring_pen)
-        p.setBrush(QtCore.Qt.NoBrush)
-        for inc_ring in (30.0, 60.0):
-            rr = r * math.sqrt(2.0) * math.sin((math.pi / 2.0 - math.radians(inc_ring)) / 2.0)
-            p.drawEllipse(QtCore.QPointF(cx, cy), rr, rr)
-
-        # Crosshair & cardinal ticks
-        p.setPen(QtGui.QPen(QtGui.QColor("#E3D7D4"), 1.0))
-        p.drawLine(QtCore.QPointF(cx - r, cy), QtCore.QPointF(cx + r, cy))
-        p.drawLine(QtCore.QPointF(cx, cy - r), QtCore.QPointF(cx, cy + r))
-        p.setPen(QtGui.QPen(QtGui.QColor("#C8B9BC"), 1.0))
-        for ang in range(0, 360, 30):
-            rad = math.radians(ang)
-            tick = 7.0 if ang % 90 == 0 else 4.5
-            p.drawLine(
-                QtCore.QPointF(cx + (r - tick) * math.sin(rad), cy - (r - tick) * math.cos(rad)),
-                QtCore.QPointF(cx + r * math.sin(rad), cy - r * math.cos(rad)),
-            )
-
-        # Cardinal labels centered cleanly outside the circle
-        font = p.font()
-        font.setPointSize(8)
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS)))
-        fm = QtGui.QFontMetricsF(font)
-        p.drawText(QtCore.QRectF(cx - 12, cy - r - fm.height() - 2, 24, fm.height()),
-                   QtCore.Qt.AlignHCenter | QtCore.Qt.AlignBottom, "N")
-        p.drawText(QtCore.QRectF(cx + r + 5, cy - fm.height() / 2, 18, fm.height()),
-                   QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, "E")
-        p.drawText(QtCore.QRectF(cx - 12, cy + r + 2, 24, fm.height()),
-                   QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop, "S")
-        p.drawText(QtCore.QRectF(cx - r - 23, cy - fm.height() / 2, 18, fm.height()),
-                   QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, "W")
-
-        if self._specimen and self._specimen.steps:
-            points = []
-            steps = self._specimen.steps
-
-            for step in steps:
-                vector = vector_for_step(step, self._coordinate_system)
-                inc, dec = _cart_to_inc_dec(vector)
-                x, y = _equal_area(inc, dec)
-                px = cx + x * r
-                py = cy - y * r
-                pt = QtCore.QPointF(px, py)
-                points.append((pt, step, inc >= 0))
-
-                if self._show_csd and np.any(vector):
-                    p.setBrush(QtCore.Qt.NoBrush)
-                    for lower, arc in stereonet_csd_arcs(dec, inc, step.error_angle):
-                        pen = QtGui.QPen(QtGui.QColor(122, 2, 25, 165), 1.2,
-                                        QtCore.Qt.SolidLine if lower else QtCore.Qt.DashLine)
-                        p.setPen(pen)
-                        p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(cx + ax * r, cy - ay * r) for ax, ay in arc]))
-
-            # Connecting path
-            pen_path = QtGui.QPen(QtGui.QColor(122, 2, 25, 110), 1.2, QtCore.Qt.DashLine)
-            p.setPen(pen_path)
-            for (start, _, start_lower), (end, _, end_lower) in zip(points, points[1:]):
-                if start_lower == end_lower:
-                    p.drawLine(start, end)
-
-            # Points: filled maroon = lower hemisphere, white-filled maroon outline = upper
-            p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.6))
-            filled = QtGui.QBrush(QtGui.QColor(GLASS.maroon))
-            hollow = QtGui.QBrush(QtGui.QColor("#FFFFFF"))
-            for pt, step, lower in points:
-                p.setBrush(filled if lower else hollow)
-                dot_r = _dot_radius(step.error_angle, self._scale_by_csd)
-                p.drawEllipse(pt, dot_r, dot_r)
-
-            label_font = p.font()
-            label_font.setPointSize(7)
-            label_font.setBold(True)
-            p.setFont(label_font)
-            lfm = QtGui.QFontMetricsF(label_font)
-            for idx_pos, index in enumerate(_step_label_indices(len(points), self._label_mode)):
-                pt, step, _ = points[index]
-                text = step.demag_label
-                tw = lfm.horizontalAdvance(text) + 6.0
-                th = lfm.height() + 1.0
-                # Offset labels from their markers.
-                vx = pt.x() - cx
-                vy = pt.y() - cy
-                if vx >= 0:
-                    dx = -tw - 9.0
-                else:
-                    dx = 9.0
-                dy = -th - 4.0 if idx_pos == 0 else 6.0
-                if abs(vy) > r * 0.72 and vy < 0 and idx_pos == 0:
-                    dy = -th * 0.5
-                rect = QtCore.QRectF(pt.x() + dx, pt.y() + dy, tw, th)
-                p.setPen(QtCore.Qt.NoPen)
-                p.setBrush(QtGui.QBrush(QtGui.QColor(255, 253, 249, 220)))
-                p.drawRoundedRect(rect, 3.0, 3.0)
-                p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon_dark)))
-                p.drawText(rect, QtCore.Qt.AlignCenter, text)
-
-        # Clean legend anchored cleanly in bottom strip outside the circle
-        legend_font = p.font()
-        legend_font.setPointSizeF(7.5)
-        legend_font.setBold(False)
-        p.setFont(legend_font)
-        ly = h - 11.0
-        p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.4))
-        p.setBrush(QtGui.QBrush(QtGui.QColor(GLASS.maroon)))
-        p.drawEllipse(QtCore.QPointF(16.0, ly), 4.0, 4.0)
-        p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS)))
-        p.drawText(QtCore.QPointF(24.0, ly + 3.5), "Lower hemi")
-
-        upper_text = "Upper hemi"
-        ufm = QtGui.QFontMetricsF(legend_font)
-        ux = w - ufm.horizontalAdvance(upper_text) - 12.0
-        p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.4))
-        p.setBrush(QtGui.QBrush(QtGui.QColor("#FFFFFF")))
-        p.drawEllipse(QtCore.QPointF(ux - 9.0, ly), 4.0, 4.0)
-        p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS)))
-        p.drawText(QtCore.QPointF(ux, ly + 3.5), upper_text)
-
-        p.end()
-
-
-# ── Zijderveld widget ─────────────────────────────────────────────────────────
-class ZijderveldWidget(QtWidgets.QWidget):
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(parent)
-        vl = QtWidgets.QVBoxLayout(self)
-        vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(6)
-        self._specimen: ViewerSpecimen | None = None
-        self._coordinate_system = "specimen"
-        self._scale_by_csd = False
-        self._fit_steps: list[MeasurementStep] = []
-        self._include_origin = False
-        self._label_mode = "endpoints"
-        self._label_items: list[pg.TextItem] = [] if _HAS_PG else []
-
-        if _HAS_PG:
-            pg.setConfigOptions(antialias=True, background="#ffffff", foreground="#1f2937")
-            controls = QtWidgets.QHBoxLayout()
-            controls.setContentsMargins(0, 0, 0, 0)
-            controls.setSpacing(8)
-            proj_lbl = QtWidgets.QLabel("Projection")
-            proj_lbl.setObjectName("fieldLabel")
-            self._projection = ContentComboBox()
-            self._projection.setAccessibleName("Zijderveld projection")
-            self._projection.addItem("N–S projection", "ns")
-            self._projection.addItem("E–W projection", "ew")
-            self._projection.setToolTip("N–S has east to the right. E–W has north to the right.")
-            self._projection.currentIndexChanged.connect(self._update_plot)
-            controls.addWidget(proj_lbl)
-            controls.addWidget(self._projection)
-            controls.addStretch()
-            hint_lbl = QtWidgets.QLabel("Scroll to zoom · Drag to pan")
-            hint_lbl.setObjectName("cardNote")
-            controls.addWidget(hint_lbl)
-            vl.addLayout(controls)
-
-            plot_frame = QtWidgets.QFrame()
-            plot_frame.setObjectName("plotContainer")
-            plot_layout = QtWidgets.QVBoxLayout(plot_frame)
-            plot_layout.setContentsMargins(4, 4, 4, 4)
-            self._plot = pg.PlotWidget()
-            self._plot.setAccessibleName("Zijderveld orthogonal projection plot")
-            self._plot.setAspectLocked(True)
-            _style_viewer_plot(self._plot, x_label="East →", y_label="North / Up ↑")
-            legend = self._plot.addLegend(offset=(10, 10), brush=pg.mkBrush(255, 253, 249, 225), pen=pg.mkPen(122, 2, 25, 45))
-            legend.setLabelTextColor(_PLOT_INK)
-            self._plot.setMenuEnabled(False)
-
-            zero_pen = pg.mkPen(_PLOT_ZERO_PEN, width=1.0)
-            self._plot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=zero_pen), ignoreBounds=True)
-            self._plot.addItem(pg.InfiniteLine(pos=0, angle=90, pen=zero_pen), ignoreBounds=True)
-
-            self._horiz_line = self._plot.plot(
-                [], [], pen=pg.mkPen(GLASS.ink, width=1.6),
-                name="Horizontal",
-            )
-            self._horiz_pts = self._plot.plot(
-                [], [], pen=None,
-                symbol="o", symbolSize=9,
-                symbolBrush=pg.mkBrush(GLASS.ink),
-                symbolPen=pg.mkPen(GLASS.ink, width=1.5),
-            )
-            self._vert_line = self._plot.plot(
-                [], [], pen=pg.mkPen(_PLOT_AXIS, width=1.5, style=QtCore.Qt.DashLine),
-                name="Vertical",
-            )
-            self._vert_pts = self._plot.plot(
-                [], [], pen=None,
-                symbol="o", symbolSize=9,
-                symbolBrush=pg.mkBrush(_PLOT_BG),
-                symbolPen=pg.mkPen(_PLOT_AXIS, width=1.8),
-            )
-            self._fit_line = self._plot.plot(
-                [], [], pen=pg.mkPen(GLASS.teal, width=2.2, style=QtCore.Qt.DashLine), name="PCA fit"
-            )
-            plot_layout.addWidget(self._plot)
-            vl.addWidget(plot_frame, 1)
-        else:
-            lbl = QtWidgets.QLabel("pyqtgraph not installed\npip install pyqtgraph")
-            lbl.setAlignment(QtCore.Qt.AlignCenter)
-            lbl.setStyleSheet("color: #6F6265; font-size: 13px;")
-            vl.addWidget(lbl)
-
-    def set_specimen(
-        self,
-        specimen: ViewerSpecimen | None,
-        coordinate_system: str,
-        scale_by_csd: bool,
-        fit_steps: list[MeasurementStep],
-        include_origin: bool,
-    ) -> None:
-        self._specimen = specimen
-        self._coordinate_system = coordinate_system
-        self._scale_by_csd = scale_by_csd
-        self._fit_steps = fit_steps
-        self._include_origin = include_origin
-        self._update_plot()
-
-    def set_label_mode(self, mode: str) -> None:
-        self._label_mode = mode
-        self._update_plot()
-
-    def _update_plot(self) -> None:
-        if not _HAS_PG:
-            return
-        projection = self._projection.currentData()
-        east_west = projection == "ew"
-        self._plot.getAxis("bottom").setLabel("North →" if east_west else "East →", color=_PLOT_INK)
-        self._plot.getAxis("left").setLabel("West / Up ↑" if east_west else "North / Up ↑", color=_PLOT_INK)
-        for item in self._label_items:
-            self._plot.removeItem(item)
-        self._label_items.clear()
-        if not self._specimen:
-            self._horiz_line.setData([], [])
-            self._horiz_pts.setData([], [])
-            self._vert_line.setData([], [])
-            self._vert_pts.setData([], [])
-            self._fit_line.setData([], [])
-            return
-
-        vectors = [vector_for_step(step, self._coordinate_system) for step in self._specimen.steps]
-        projected = [_orthogonal_projection_components(vector, projection) for vector in vectors]
-        abscissa = [component[0] for component in projected]
-        horizontal = [component[1] for component in projected]
-        vertical = [component[2] for component in projected]
-        sizes = [_dot_radius(step.error_angle, self._scale_by_csd) * 1.8 for step in self._specimen.steps]
-        self._horiz_line.setData(abscissa, horizontal)
-        self._horiz_pts.setData(abscissa, horizontal, symbolSize=sizes)
-        self._vert_line.setData(abscissa, vertical)
-        self._vert_pts.setData(abscissa, vertical, symbolSize=sizes)
-
-        segment = principal_component_segment(
-            self._fit_steps or self._specimen.steps,
-            coordinate_system=self._coordinate_system,
-            include_origin=self._include_origin,
-        )
-        if segment is None:
-            self._fit_line.setData([], [])
-        else:
-            start, end = (_orthogonal_projection_components(point, projection) for point in segment)
-            self._fit_line.setData([start[0], end[0]], [start[1], end[1]])
-
-        steps = self._specimen.steps
-        x_span = (max(abscissa) - min(abscissa)) if len(abscissa) > 1 else 1.0
-        y_vals = horizontal + vertical
-        y_span = (max(y_vals) - min(y_vals)) if len(y_vals) > 1 else 1.0
-        pad_x = max(x_span, 1e-12) * 0.03
-        pad_y = max(y_span, 1e-12) * 0.03
-        midpoint_x = (min(abscissa) + max(abscissa)) / 2 if abscissa else 0.0
-        for index in _step_label_indices(len(steps), self._label_mode):
-            right_of_mid = abscissa[index] > midpoint_x
-            is_last = index == len(steps) - 1 and len(steps) > 1
-            if is_last:
-                # Offset final demag label cleanly to the right of the origin cluster
-                projections = [(abscissa[index] + pad_x, horizontal[index] + pad_y * 0.4, (0.0, 0.5))]
-            else:
-                side_x = -pad_x if right_of_mid else pad_x
-                anchor_x = 1.0 if right_of_mid else 0.0
-                projections = [(abscissa[index] + side_x, horizontal[index] + pad_y * 0.4, (anchor_x, 0.85))]
-            if self._label_mode == "all" and vertical[index] != horizontal[index]:
-                side_x = -pad_x if right_of_mid else pad_x
-                anchor_x = 1.0 if right_of_mid else 0.0
-                projections.append((abscissa[index] + side_x, vertical[index] - pad_y * 0.4, (anchor_x, 0.15)))
-            for px, py, anchor in projections:
-                label = pg.TextItem(
-                    text=steps[index].demag_label,
-                    color=GLASS.maroon_dark,
-                    anchor=anchor,
-                    fill=pg.mkBrush(255, 253, 249, 215),
-                )
-                label.setPos(px, py)
-                self._plot.addItem(label, ignoreBounds=True)
-                self._label_items.append(label)
-
-
-class Vector3DWidget(QtWidgets.QWidget):
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setMinimumSize(320, 320)
-        self.setAccessibleName("3D demagnetization vector plot")
-        self._specimen: ViewerSpecimen | None = None
-        self._coordinate_system = "specimen"
-        self._fit_steps: list[MeasurementStep] = []
-        self._scale_by_csd = False
-        self._include_origin = False
-        self._label_mode = "endpoints"
-        self._yaw = -35.0
-        self._pitch = 22.0
-        self._last_mouse_pos: QtCore.QPoint | None = None
-
-    def set_specimen(
-        self,
-        specimen: ViewerSpecimen | None,
-        coordinate_system: str,
-        scale_by_csd: bool,
-        fit_steps: list[MeasurementStep],
-        include_origin: bool,
-    ) -> None:
-        self._specimen = specimen
-        self._coordinate_system = coordinate_system
-        self._scale_by_csd = scale_by_csd
-        self._fit_steps = fit_steps
-        self._include_origin = include_origin
-        self.update()
-
-    def set_label_mode(self, mode: str) -> None:
-        self._label_mode = mode
-        self.update()
-
-    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
-        self._last_mouse_pos = event.position().toPoint()
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
-        if self._last_mouse_pos is not None:
-            current = event.position().toPoint()
-            delta = current - self._last_mouse_pos
-            self._yaw += delta.x() * 0.5
-            self._pitch = max(-89.0, min(89.0, self._pitch + delta.y() * 0.35))
-            self._last_mouse_pos = current
-            self.update()
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
-        self._last_mouse_pos = None
-        super().mouseReleaseEvent(event)
-
-    def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.Antialiasing)
-        frame_rect = QtCore.QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
-        p.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25, 38), 1.0))
-        p.setBrush(QtGui.QBrush(QtGui.QColor(_PLOT_BG)))
-        p.drawRoundedRect(frame_rect, 10.0, 10.0)
-
-        margin = 30
-        center = QtCore.QPointF(self.width() / 2, self.height() / 2)
-        radius = max(60.0, min(self.width(), self.height()) / 2 - margin)
-
-        if not self._specimen or not self._specimen.steps:
-            p.setPen(QtGui.QColor(_PLOT_AXIS))
-            p.drawText(self.rect(), QtCore.Qt.AlignCenter, "No specimen loaded")
-            p.end()
-            return
-
-        vectors = [vector_for_step(step, self._coordinate_system) for step in self._specimen.steps]
-        norms = [float(np.linalg.norm(vector)) for vector in vectors]
-        scale = radius / max(max(norms, default=1.0), 1e-9)
-
-        axes = {
-            "X": np.array([1.0, 0.0, 0.0]),
-            "Y": np.array([0.0, 1.0, 0.0]),
-            "Z": np.array([0.0, 0.0, 1.0]),
-        }
-        rotated_axes = {name: self._project(vec * (radius / scale), scale, center) for name, vec in axes.items()}
-
-        axis_pen = QtGui.QPen(QtGui.QColor("#BFB0B3"), 1.2)
-        p.setPen(axis_pen)
-        for name, endpoint in rotated_axes.items():
-            p.drawLine(center, endpoint)
-            p.setPen(QtGui.QColor(_PLOT_AXIS))
-            p.drawText(endpoint + QtCore.QPointF(6, -4), name)
-            p.setPen(axis_pen)
-
-        points = [self._project(vector, scale, center) for vector in vectors]
-
-        path_pen = QtGui.QPen(QtGui.QColor(GLASS.ink), 1.7)
-        p.setPen(path_pen)
-        for index in range(1, len(points)):
-            p.drawLine(points[index - 1], points[index])
-
-        segment = principal_component_segment(
-            self._fit_steps or self._specimen.steps,
-            coordinate_system=self._coordinate_system,
-            include_origin=self._include_origin,
-        )
-        if segment is not None:
-            p1, p2 = (self._project(point, scale, center) for point in segment)
-            p.setPen(QtGui.QPen(QtGui.QColor(GLASS.teal), 2.2, QtCore.Qt.DashLine))
-            p.drawLine(p1, p2)
-
-        for index, point in enumerate(points):
-            step = self._specimen.steps[index]
-            radius_px = _dot_radius(step.error_angle, self._scale_by_csd)
-            if index in (0, len(points) - 1):
-                p.setPen(QtGui.QPen(QtGui.QColor(GLASS.maroon), 1.5))
-                p.setBrush(QtGui.QBrush(QtGui.QColor(GLASS.maroon)))
-                p.drawEllipse(point, radius_px, radius_px)
-            else:
-                p.setPen(QtGui.QPen(QtGui.QColor(_PLOT_AXIS), 1.3))
-                p.setBrush(QtGui.QBrush(QtGui.QColor(255, 253, 249, 230)))
-                p.drawEllipse(point, radius_px, radius_px)
-
-        p.setPen(QtGui.QColor(GLASS.maroon_dark))
-        for index in _step_label_indices(len(points), self._label_mode):
-            p.drawText(points[index] + QtCore.QPointF(8, -6), self._specimen.steps[index].demag_label)
-
-        p.setPen(QtGui.QColor(_PLOT_AXIS))
-        p.drawText(self.rect().adjusted(14, 10, -14, -10), QtCore.Qt.AlignTop | QtCore.Qt.AlignRight, "Drag to rotate")
-        p.end()
-
-    def _project(self, vector: np.ndarray, scale: float, center: QtCore.QPointF) -> QtCore.QPointF:
-        yaw = math.radians(self._yaw)
-        pitch = math.radians(self._pitch)
-        rot_yaw = np.array([
-            [math.cos(yaw), -math.sin(yaw), 0.0],
-            [math.sin(yaw), math.cos(yaw), 0.0],
-            [0.0, 0.0, 1.0],
-        ])
-        rot_pitch = np.array([
-            [1.0, 0.0, 0.0],
-            [0.0, math.cos(pitch), -math.sin(pitch)],
-            [0.0, math.sin(pitch), math.cos(pitch)],
-        ])
-        rotated = rot_pitch @ (rot_yaw @ vector)
-        x = center.x() + rotated[0] * scale
-        y = center.y() - rotated[1] * scale
-        return QtCore.QPointF(float(x), float(y))
-
-
-# ── Intensity widget ──────────────────────────────────────────────────────────
-class IntensityWidget(QtWidgets.QWidget):
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(parent)
-        vl = QtWidgets.QVBoxLayout(self)
-        vl.setContentsMargins(0, 0, 0, 0)
-
-        if _HAS_PG:
-            pg.setConfigOptions(antialias=True, background="#ffffff", foreground="#1f2937")
-            plot_frame = QtWidgets.QFrame()
-            plot_frame.setObjectName("plotContainer")
-            plot_layout = QtWidgets.QVBoxLayout(plot_frame)
-            plot_layout.setContentsMargins(4, 4, 4, 4)
-            self._plot = pg.PlotWidget()
-            self._plot.setMinimumHeight(140)
-            self._plot.setAccessibleName("Intensity decay plot")
-            _style_viewer_plot(self._plot, x_label="Step #", y_label="Recorded magnitude", compact_labels=True)
-            self._plot.setMenuEnabled(False)
-            self._curve = self._plot.plot(
-                [], [],
-                pen=pg.mkPen(GLASS.maroon, width=2.2),
-                symbol="o", symbolSize=7,
-                symbolBrush=pg.mkBrush(GLASS.maroon),
-                symbolPen=pg.mkPen("#FFFDF9", width=1.2),
-            )
-            plot_layout.addWidget(self._plot)
-            vl.addWidget(plot_frame, 1)
-        else:
-            lbl = QtWidgets.QLabel("pyqtgraph not installed")
-            lbl.setAlignment(QtCore.Qt.AlignCenter)
-            vl.addWidget(lbl)
-
-    def set_specimen(self, specimen: ViewerSpecimen | None, first_step: int = 0) -> None:
-        if not _HAS_PG:
-            return
-        self._plot.getAxis("left").setLabel(
-            specimen.magnitude_label if specimen else "Recorded magnitude",
-            **{"color": _PLOT_INK, "font-size": "8pt"},
-        )
-        if not specimen:
-            self._curve.setData([], [])
-            return
-        xs = list(range(first_step, first_step + len(specimen.steps)))
-        ys = [step.moment for step in specimen.steps]
-        self._curve.setData(xs, ys)
 
 
 class SusceptibilityWidget(QtWidgets.QWidget):
@@ -1264,7 +728,7 @@ class DataTableWidget(QtWidgets.QTableWidget):
     def _apply_headers(self, coordinate_system: str, specimen: ViewerSpecimen | None = None) -> None:
         vector_headers = _vector_headers_for_coordinate_system(coordinate_system)
         magnitude = specimen.magnitude_label if specimen else "Recorded magnitude"
-        labels = ["Step", *vector_headers, "Inc (°)", "Dec (°)", magnitude, "CSD (°)"]
+        labels = ["Step", *vector_headers, "Inc (°)", "Dec (°)", magnitude.replace("Recorded magnitude", "Magnitude"), "CSD (°)"]
         self.setHorizontalHeaderLabels(labels)
         for col in range(len(labels)):
             header_item = self.horizontalHeaderItem(col)
@@ -1275,6 +739,10 @@ class DataTableWidget(QtWidgets.QTableWidget):
                 )
 
     def set_specimen(self, specimen: ViewerSpecimen | None, coordinate_system: str) -> None:
+        with QtCore.QSignalBlocker(self):
+            self._fill(specimen, coordinate_system)
+
+    def _fill(self, specimen: ViewerSpecimen | None, coordinate_system: str) -> None:
         self.setRowCount(0)
         self._apply_headers(coordinate_system, specimen)
         if not specimen:
@@ -1283,12 +751,13 @@ class DataTableWidget(QtWidgets.QTableWidget):
             row = self.rowCount()
             self.insertRow(row)
             vector = vector_for_step(step, coordinate_system)
-            inc, dec = _cart_to_inc_dec(vector)
+            dec, inc = direction_of(vector)
+            vertical = -vector[2] if coordinate_system == "specimen" else vector[2]
             for col, val in enumerate([
                 step.demag_label,
                 f"{vector[0]:.3e}",
                 f"{vector[1]:.3e}",
-                f"{vector[2]:.3e}",
+                f"{vertical:.3e}",
                 f"{inc:.1f}",
                 f"{dec:.1f}",
                 f"{step.moment:.3e}",
@@ -1305,7 +774,8 @@ class DataTableWidget(QtWidgets.QTableWidget):
         self.resizeColumnsToContents()
         self.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         for col in range(1, self.columnCount()):
-            self.horizontalHeader().setSectionResizeMode(col, QtWidgets.QHeaderView.Stretch)
+            self.horizontalHeader().setSectionResizeMode(
+                col, QtWidgets.QHeaderView.ResizeToContents if col == 6 else QtWidgets.QHeaderView.Stretch)
 
 
 # ── Main window ───────────────────────────────────────────────────────────────
@@ -1326,7 +796,8 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self.resize(1380, 860)
         self._compact_layout = False
         self._resizing_layout = False
-        self._wide_split_sizes = ([295, 985], [640, 420])
+        self._wide_split_sizes = ([270, 1090], [700, 390])
+        self._selected_step: int | None = None
         self._dataset: ViewerDataset | None = None
         self._current_specimen: ViewerSpecimen | None = None
         self._recent_step_count = 0
@@ -1443,11 +914,6 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
 
         main_split.addWidget(left_panel)
 
-        right_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
-        right_split.setChildrenCollapsible(False)
-        right_split.setHandleWidth(8)
-        self._right_split = right_split
-
         self._directional_stack = QtWidgets.QStackedWidget()
         self._zij = ZijderveldWidget()
         self._vector3d = Vector3DWidget()
@@ -1468,10 +934,15 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         plots_split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         plots_split.setChildrenCollapsible(False)
         plots_split.setHandleWidth(8)
-        plots_split.addWidget(
-            _panel_card("Specimen Plot", self._directional_stack, object_name="liveHeroCard")
-        )
         self._plots_split = plots_split
+        centre_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        centre_split.setChildrenCollapsible(False)
+        centre_split.setHandleWidth(8)
+        self._centre_split = centre_split
+        centre_split.addWidget(
+            _panel_card("Zijderveld Diagram", self._directional_stack, object_name="liveHeroCard",
+                        header_widget=self._view_combo)
+        )
 
         secondary_split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         secondary_split.setChildrenCollapsible(False)
@@ -1487,24 +958,27 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._pint_card = _panel_card("Paleointensity (Arai)", self._pint_widget)
         self._analysis_split.addWidget(self._pint_card)
         secondary_split.addWidget(self._analysis_split)
-        secondary_split.setSizes([235, 275])
+        secondary_split.setSizes([360, 290])
         secondary_split.setStretchFactor(0, 1)
         secondary_split.setStretchFactor(1, 1)
 
-        plots_split.addWidget(secondary_split)
-        plots_split.setSizes(self._wide_split_sizes[1])
-        right_split.addWidget(plots_split)
-
         self._table = DataTableWidget()
-        right_split.addWidget(
-            _panel_card(
-                "Measurement Table",
-                self._table,
-                "Vector columns follow the selected coordinate system.",
-            )
+        self._table.itemSelectionChanged.connect(self._select_table_step)
+        self._table_card = _panel_card(
+            "Measurement Table", self._table, "Click a step to find it in every plot.",
         )
-        right_split.setSizes([500, 245])
-        main_split.addWidget(right_split)
+        centre_split.addWidget(self._table_card)
+        centre_split.setSizes([500, 190])
+        centre_split.setStretchFactor(0, 4)
+        centre_split.setStretchFactor(1, 1)
+        plots_split.addWidget(centre_split)
+        plots_split.addWidget(secondary_split)
+        plots_split.setStretchFactor(0, 2)
+        plots_split.setStretchFactor(1, 1)
+        plots_split.setSizes(self._wide_split_sizes[1])
+        for plot in (self._zij, self._vector3d, self._stereo, self._int_widget):
+            plot.step_selected.connect(self._select_step)
+        main_split.addWidget(plots_split)
         main_split.setSizes(self._wide_split_sizes[0])
         vl.addWidget(main_split, 1)
 
@@ -1558,7 +1032,7 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._load_demo_btn = QtWidgets.QPushButton("Load Demo")
         self._load_demo_btn.setAccessibleName("Load demo dataset")
         self._load_demo_btn.clicked.connect(self._load_demo)
-        controls.addWidget(_control_group(self._open_file_btn, self._open_magic_btn, self._load_demo_btn))
+        controls.addWidget(control_group(self._open_file_btn, self._open_magic_btn, self._load_demo_btn))
 
         self._coord_combo = ContentComboBox()
         self._coord_combo.setAccessibleName("Coordinate system")
@@ -1566,19 +1040,18 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._coord_combo.addItem("Geographic", "geographic")
         self._coord_combo.addItem("Tilt-corrected", "tilt-corrected")
         self._coord_combo.currentIndexChanged.connect(self._update_all)
-        controls.addWidget(_control_group(_field_label("Frame"), self._coord_combo))
+        controls.addWidget(control_group(_field_label("Frame"), self._coord_combo))
 
         self._scale_csd = QtWidgets.QCheckBox("Scale by CSD")
         self._scale_csd.setAccessibleName("Scale point size by circular standard deviation")
         self._scale_csd.setToolTip("Scale point size by circular standard deviation.")
         self._scale_csd.toggled.connect(self._update_all)
-        controls.addWidget(_control_group(self._scale_csd))
+        controls.addWidget(control_group(self._scale_csd))
 
         self._view_combo = ContentComboBox()
         self._view_combo.setAccessibleName("Specimen plot")
-        self._view_combo.addItems(["Zijderveld (2D)", "Vectors (3D)"])
+        self._view_combo.addItems(["2D projections", "3D view"])
         self._view_combo.currentIndexChanged.connect(self._sync_directional_stack)
-        controls.addWidget(_control_group(_field_label("Plot"), self._view_combo))
 
         self._fit_start = ContentComboBox()
         self._fit_end = ContentComboBox()
@@ -1586,13 +1059,13 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             combo.setAccessibleName(name)
             combo.currentTextChanged.connect(combo.setToolTip)
             combo.currentIndexChanged.connect(self._handle_fit_range_change)
-        controls.addWidget(_control_group(_field_label("Fit from"), self._fit_start))
-        controls.addWidget(_control_group(_field_label("Fit to"), self._fit_end))
+        controls.addWidget(control_group(_field_label("Fit from"), self._fit_start))
+        controls.addWidget(control_group(_field_label("Fit to"), self._fit_end))
 
         self._include_origin = QtWidgets.QCheckBox("Anchor fit to origin")
         self._include_origin.setAccessibleName("Anchor PCA fit to origin")
         self._include_origin.toggled.connect(self._update_all)
-        controls.addWidget(_control_group(self._include_origin))
+        controls.addWidget(control_group(self._include_origin))
 
         self._auto_watch = QtWidgets.QCheckBox("Auto-watch")
         self._auto_watch.setAccessibleName("Auto-watch dataset files for updates")
@@ -1603,7 +1076,7 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._watch_lbl.setObjectName("watchPill")
         self._watch_lbl.setProperty("state", "off")
         self._watch_lbl.setAccessibleName("File watch status")
-        controls.addWidget(_control_group(self._auto_watch, self._watch_lbl))
+        controls.addWidget(control_group(self._auto_watch, self._watch_lbl))
         return toolbar
 
     def _set_watch_state(self, text: str, state: str = "off") -> None:
@@ -1630,16 +1103,18 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
 
             orientation = QtCore.Qt.Vertical if compact else QtCore.Qt.Horizontal
             self._main_split.setOrientation(orientation)
-            self._main_split.insertWidget(0 if compact else 1, self._right_split)
+            self._main_split.insertWidget(0 if compact else 1, self._plots_split)
             self._plots_split.setOrientation(orientation)
+            (self._plots_split if compact else self._centre_split).addWidget(self._table_card)
             self._analysis_split.setOrientation(orientation)
             self._summary_panel.setMaximumWidth(self._body.maximumWidth() if compact else 340)
             if compact:
                 self._main_split.setSizes([3, 1])
-                self._plots_split.setSizes([1, 1])
+                self._plots_split.setSizes([2, 2, 1])
             else:
                 self._main_split.setSizes(self._wide_split_sizes[0])
                 self._plots_split.setSizes(self._wide_split_sizes[1])
+                self._centre_split.setSizes([500, 190])
             self._body.verticalScrollBar().setValue(0)
         finally:
             self._resizing_layout = False
@@ -1683,6 +1158,7 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         if accepted and count != self._recent_step_count:
             fit_bounds = self._capture_fit_bounds()
             self._recent_step_count = count
+            self._selected_step = None  # the visible rows move
             self._populate_fit_ranges(fit_bounds)
             self._update_all()
 
@@ -1731,7 +1207,11 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._dataset = dataset
         self._load_request = load_request
         self._loaded_dataset_name = dataset_name
-        self._source_lbl.setText(f"Source: {dataset_name}\nKind: {dataset.source_kind.replace('_', ' ')}")
+        waiting = len(dataset.missing_names)
+        self._source_lbl.setText(
+            f"Source: {dataset_name}\nKind: {dataset.source_kind.replace('_', ' ')}"
+            + (f"\nNo data file yet: {waiting} listed" if waiting else ""))
+        self._source_lbl.setToolTip(", ".join(dataset.missing_names[:40]))
         self._specimen_count_badge.setText(str(len(dataset.specimens)))
         row = -1
         with QtCore.QSignalBlocker(self._specimen_list):
@@ -1750,7 +1230,24 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._change_specimen(row, preferred_fit_bounds)
         self._refresh_watch_paths()
 
+    def _select_step(self, index: int | None) -> None:
+        """Show one visible step in every plot and in the table."""
+        self._selected_step = index
+        for plot in (self._zij, self._vector3d, self._stereo, self._int_widget):
+            plot.select_step(index)
+        with QtCore.QSignalBlocker(self._table):
+            if index is None:
+                self._table.clearSelection()
+            elif [item.row() for item in self._table.selectionModel().selectedRows()] != [index]:
+                self._table.selectRow(index)
+
+    def _select_table_step(self) -> None:
+        rows = self._table.selectionModel().selectedRows()
+        if len(rows) == 1:
+            self._select_step(rows[0].row())
+
     def _change_specimen(self, row: int, fit_bounds: FitBounds = (None, None)) -> None:
+        previous = self._current_specimen.name if self._current_specimen else None
         self._current_specimen = (
             self._dataset.specimens[row] if self._dataset and 0 <= row < len(self._dataset.specimens) else None
         )
@@ -1764,6 +1261,8 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
                     self._coord_combo.addItem(display, frame)
                 if preferred in frames:
                     self._coord_combo.setCurrentIndex(self._coord_combo.findData(preferred))
+        if previous is None or self._current_specimen is None or self._current_specimen.name != previous:
+            self._selected_step = None
         self._populate_fit_ranges(fit_bounds)
         self._update_all()
 
@@ -1913,10 +1412,20 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             visible_specimen = replace(visible_specimen, steps=visible_specimen.steps[first:])
         self._zij.set_specimen(visible_specimen, coordinate_system, scale_by_csd, fit_steps, include_origin)
         self._vector3d.set_specimen(visible_specimen, coordinate_system, scale_by_csd, fit_steps, include_origin)
-        self._stereo.set_specimen(visible_specimen, coordinate_system, scale_by_csd)
-        self._int_widget.set_specimen(visible_specimen, first)
+        fit = principal_component_fit(
+            fit_steps, coordinate_system=coordinate_system, include_origin=include_origin) if fit_steps else None
+        fit_range = range(0)
+        if fit_steps and self._current_specimen:
+            start = self._fit_start.currentData() or 0
+            fit_range = range(start - first, start - first + len(fit_steps))
+        self._stereo.set_specimen(visible_specimen, coordinate_system, scale_by_csd, fit_range,
+                                  (fit.dec, fit.inc) if fit else None)
+        steps = self._current_specimen.steps if self._current_specimen else []
+        self._int_widget.set_specimen(visible_specimen, first, fit_range, steps[0].moment if steps else None)
         self._pint_widget.set_specimen(self._current_specimen)
         self._table.set_specimen(visible_specimen, coordinate_system)
+        count = len(visible_specimen.steps) if visible_specimen else 0
+        self._select_step(self._selected_step if self._selected_step is not None and self._selected_step < count else None)
         self._sync_analysis_panels()
 
         if not self._current_specimen:
@@ -1930,7 +1439,6 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             return
 
         suggestion = next_step_suggestion(self._current_specimen)
-        fit = principal_component_fit(fit_steps, coordinate_system=coordinate_system, include_origin=self._include_origin.isChecked()) if fit_steps else None
         self._experiment_badge.setText(self._current_specimen.experiment_type)
         self._experiment_lbl.setText(f"Experiment type: {self._current_specimen.experiment_type}")
         total = len(self._current_specimen.steps)
@@ -1965,6 +1473,9 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
             "Coordinate views use available recorded directions. RAPID MagIC folders and archives can recover "
             "Specimen and Tilt-corrected directions from verified companion files.\n"
             "Turn on Auto-watch to refresh the plots automatically while files are being updated.\n"
+            "Click a step in the table or in any plot to ring it everywhere.\n"
+            "The 3D view follows the idea of Ji-In Jung's 3D Zijderveld plot (jiinjung.io). "
+            "The plot colours follow PmagPy's interactive figures.\n"
             "Use the fit-range controls to inspect quick PCA lines without opening the heavier PmagPy GUIs.",
         )
 
@@ -1990,17 +1501,6 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-def _control_group(*widgets: QtWidgets.QWidget) -> QtWidgets.QWidget:
-    group = QtWidgets.QWidget()
-    group.setMinimumHeight(28)
-    layout = QtWidgets.QHBoxLayout(group)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(6)
-    for widget in widgets:
-        layout.addWidget(widget, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
-    return group
-
-
 def _field_label(text: str) -> QtWidgets.QLabel:
     label = QtWidgets.QLabel(text)
     label.setObjectName("fieldLabel")
@@ -2056,18 +1556,12 @@ def _panel_card(
     return card
 
 
-def _dot_radius(error_angle: float, scale_by_csd: bool) -> float:
-    if not scale_by_csd:
-        return 5.0
-    return max(4.0, min(12.0, 4.0 + float(error_angle) * 0.55))
-
-
 def _format_fit_summary(fit) -> str:
     if fit is None:
         return "Fit summary unavailable. Select at least two steps in the fit window."
     return (
-        f"Fit: Dec {fit.dec:.1f} deg, Inc {fit.inc:.1f} deg, "
-        f"MAD {fit.mad:.1f} deg, DANG {fit.dang:.1f} deg."
+        f"Dec {fit.dec:.1f}°   Inc {fit.inc:.1f}°\n"
+        f"MAD {fit.mad:.1f}°   DANG {fit.dang:.1f}°"
     )
 
 

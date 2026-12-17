@@ -69,6 +69,7 @@ class ViewerDataset:
     source_kind: str
     source_path: Path | None
     specimens: list[ViewerSpecimen]
+    missing_names: list[str] = field(default_factory=list)  # listed in the .sam file, with no data file yet
 
     @property
     def specimen_names(self) -> list[str]:
@@ -148,13 +149,19 @@ def load_cit_specimen(path: str | Path) -> ViewerDataset:
 
 def load_cit_sam(path: str | Path) -> ViewerDataset:
     sam_path = Path(path)
-    specimens = [
-        _cit_specimen(sam_path, specimen_path(sam_path, name), name, indexed=True)
-        for name in read_sam(sam_path)
-    ]
+    # A list can name specimens that have not been measured yet. Show the ones that have.
+    specimens, missing = [], []
+    for name in read_sam(sam_path):
+        data_path = specimen_path(sam_path, name)
+        if data_path.is_file():
+            specimens.append(_cit_specimen(sam_path, data_path, name, indexed=True))
+        else:
+            missing.append(name)
     if not specimens:
-        raise ValueError(f"No specimen files were found from {sam_path.name}.")
-    return ViewerDataset("cit_sam", sam_path, specimens)
+        raise ValueError(
+            f"None of the {len(missing)} specimens listed in {sam_path.name} has a data file in {sam_path.parent}."
+            if missing else f"{sam_path.name} lists no specimens.")
+    return ViewerDataset("cit_sam", sam_path, specimens, missing)
 
 
 def load_csv_dataset(path: str | Path) -> ViewerDataset:
@@ -380,7 +387,7 @@ def watch_paths_for_dataset(dataset: ViewerDataset) -> list[Path]:
         paths.append(Path(dataset.source_path))
         if dataset.source_kind == "measurement_archive":
             paths.append(Path(dataset.source_path) / ARCHIVE_MANIFEST)
-        elif dataset.source_kind == "cit_specimen":
+        elif dataset.source_kind == "cit_specimen" or dataset.missing_names:
             paths.append(Path(dataset.source_path).parent)
     for specimen in dataset.specimens:
         if specimen.data_path is not None:

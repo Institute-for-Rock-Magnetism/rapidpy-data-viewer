@@ -11,17 +11,41 @@ This module now supports:
 - opening an individual CIT specimen file or browsing the specimens listed in a CIT-format `.sam` index
 - opening a MagIC project directory that contains `measurements.txt`
 - fallback loading of the older `label,n,e,u` CSV format for quick ad hoc inspection
+- opening a `.sam` index while only some of its specimens have been measured
 - auto-detecting the experiment type for each specimen as `AF`, `Thermal`, `AF + thermal`, or `IZZI Thellier`
 - a lightweight directional workspace with:
-  - 2D Zijderveld view with the VB6 N–S and E–W projections
-  - 3D vector view with a PCA fit line
-  - equal-area stereonet
-  - intensity decay curve
+  - 2D Zijderveld diagram with the VB6 N–S and E–W projections: horizontal component in red circles, vertical in blue squares, the fitted line in teal on both with an arrow along the fitted direction
+  - 3D Zijderveld diagram: the path stands in a box and casts the same red and blue plots on its floor and walls (see below)
+  - equal-area stereonet with the fit window and the fitted direction marked
+  - intensity decay as M/M₀ against AF field or temperature, or against step number when treatments are mixed
+  - one selected step, ringed in every plot and in the table; click it anywhere
   - moment susceptibility from RMG sidecars in CIT, MagIC, and RAPID archives, with measurement-order, AF field, and temperature views where supported by the readings
   - Arai-style paleointensity tab for IZZI / Thellier-style labels
 - a quick next-step hint panel that suggests the next AF field, thermal step, or IZZI temperature pair and explains why
 - optional scaling of point size by measurement CSD so noisier points are visually obvious
 - automatic file watching with debounced reloads for `.sam`, specimen, RMG, CSV, or `measurements.txt` updates
+
+## 3D View
+
+Choose **3D view** above the plot.
+
+| To | Do |
+| --- | --- |
+| Turn, zoom, move | Drag, scroll, right-drag. The arrow keys also turn the box. |
+| Return to the starting angle | Double-click, press Home, or choose **3D** |
+| See one 2D component | **From above** is the horizontal component. **Looking N** and **Looking W** are the vertical ones. |
+| Walk through the steps | Use the slider under the plot, or the `,` and `.` keys |
+| Read a step | Click or hover over it. Dashed lines join it to its shadows. |
+| Change the colours | By step order, by fit window, or by up and down |
+| Show or hide parts | **Show**: shadows, fit line, best-fit plane, guide lines, wall grid |
+
+The 3D view needs no graphics driver and works offline.
+
+## Credits
+
+- The 3D view follows the idea of [Ji-In Jung's 3D Zijderveld plot](https://www.jiinjung.io/playground/apps/zjiderveldPlot.html). This is a separate implementation.
+- The red, blue and teal plot styling follows the interactive figures in [PmagPy](https://github.com/PmagPy/PmagPy) (BSD-3-Clause, PmagPy contributors).
+- Line and plane fits follow Kirschvink (1980).
 
 ## Lightweight Design Decision
 
@@ -50,7 +74,7 @@ Completed in the lightweight sense.
 
 - Add specimen browsing for multi-specimen CIT or MagIC datasets.
 - Add a 2D component view that keeps the conventional open/closed projection feel.
-- Add a lightweight 3D vector view with a PCA fit line and drag rotation.
+- Add a 3D Zijderveld view with a PCA fit line and drag rotation.
 - Add fit-range controls so the user can evaluate a chosen interval without launching the full interpretation GUI.
 
 ### Phase 3: Experiment-aware guidance
@@ -73,7 +97,7 @@ Partially completed.
 Still to do.
 
 - Improve MagIC IZZI parsing when treatment metadata is richer than the measurement name.
-- Add point picking directly inside the 2D and 3D views instead of only using the fit-range controls.
+- Set the fit range by picking points in the 2D and 3D views. Picking selects a step today.
 - Add more `demag_gui`-style interpretation summaries such as anchored / unanchored line options, great-circle quicklook, and additional fit diagnostics.
 - Add better paleointensity checks such as pTRM check highlighting and alteration warnings.
 
@@ -122,4 +146,5 @@ The current implementation is covered by focused unit tests for:
 - experiment-type detection
 - IZZI paleointensity quicklook generation
 - PCA fit calculation
+- plot geometry, 3D views, step selection and unusual readings
 - rule-based next-step suggestions

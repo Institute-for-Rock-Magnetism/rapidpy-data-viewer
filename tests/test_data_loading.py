@@ -100,6 +100,21 @@ class TestViewerDataLoading(unittest.TestCase):
             archive = (root / provenance["previous_publication"]["relative_path"]).parent
             assert_specimen_frames(archive)
 
+    def test_sam_opens_with_specimens_still_to_measure_and_levels_beside_the_names(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sam = root / "KH.sam"
+            sam.write_text("CIT\nFire Hill\n 49.0 272.0   0.0            360.0   0.0\n"
+                           "KH2-5                    4.7     \nKH2-6                    5.5     \nKH 7\n", encoding="latin-1")
+            with self.assertRaisesRegex(ValueError, "None of the 3 specimens"):
+                load_cit_sam(sam)
+            for name in ("KH2-5", "KH 7"):
+                write_header(root / name, SpecimenMeta(name))
+            dataset = load_cit_sam(sam)
+            self.assertEqual(dataset.specimen_names, ["KH2-5", "KH 7"])
+            self.assertEqual(dataset.missing_names, ["KH2-6"])
+            self.assertIn(root, watch_paths_for_dataset(dataset))
+
     def test_recovers_only_missing_csd_from_the_matching_indexed_rmg(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

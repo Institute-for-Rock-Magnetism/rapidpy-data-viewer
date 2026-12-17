@@ -81,7 +81,7 @@ class TestRecentTreatmentSteps(unittest.TestCase):
                 self.assertEqual(len(window._zij._horiz_line.getData()[0]), 5)
                 self.assertEqual(len(window._stereo._specimen.steps), 5)
                 self.assertEqual(len(window._vector3d._specimen.steps), 5)
-                self.assertEqual(list(window._int_widget._curve.getData()[0]), [2, 3, 4, 5, 6])
+                self.assertEqual(list(window._int_widget._curve.getData()[0]), [1, 1, 2, 4, 6])  # AF field in mT
 
                 self._set_recent_steps(window, 2, accepted=False)
                 self.assertEqual(window._table.rowCount(), 5)
