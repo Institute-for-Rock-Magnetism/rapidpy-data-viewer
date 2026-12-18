@@ -961,6 +961,7 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._body.setWidgetResizable(True)
         self._body.setWidget(root)
 
+        self.setMinimumSize(640, 480)
         self._header = install_glass_shell(
             self,
             self._body,
