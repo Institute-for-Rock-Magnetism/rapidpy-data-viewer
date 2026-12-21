@@ -1639,6 +1639,8 @@ def _format_fit_summary(fit) -> str:
 # ── Entry point ───────────────────────────────────────────────────────────────
 def main() -> int:
     app = QtWidgets.QApplication(sys.argv)
+    from rapidpy_common import gui_gc
+    gui_gc.install(app)  # worker threads must never free cyclic Qt garbage
     app.setStyle("Fusion")
     apply_window_bounds_guard(app)
     apply_glassmorphism_theme(app)
